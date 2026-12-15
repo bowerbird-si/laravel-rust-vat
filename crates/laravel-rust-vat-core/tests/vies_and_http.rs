@@ -11,12 +11,12 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::date;
 use laravel_rust_vat_core::{
-    ClientError, Clock, DEFAULT_VIES_TIMEOUT, FileRatesStore, GeolocatorClient, HttpIp2CountryClient,
-    HttpIp2cClient, HttpRatesClient, HttpViesClient, MemoryRatesStore, Period, RATE_STANDARD, Rates,
-    RatesClient, RatesStore, RatesTable, StaticRatesClient, ViesClient, ViesError,
-    build_check_vat_soap_envelope, date_to_utc_midnight, is_eu_reverse_charge, parse_check_vat_soap_response,
-    parse_check_vat_soap_response_with_limit, parse_ip2c_response, parse_ip2country_response,
-    vat_prefix_to_country_code,
+    ClientError, Clock, DEFAULT_VIES_TIMEOUT, FileRatesStore, FixedClock, GeolocatorClient,
+    HttpIp2CountryClient, HttpIp2cClient, HttpRatesClient, HttpViesClient, MemoryRatesStore, Period,
+    RATE_STANDARD, Rates, RatesClient, RatesStore, RatesTable, StaticRatesClient, VatError, ViesClient,
+    ViesError, build_check_vat_soap_envelope, date_to_utc_midnight, is_eu_reverse_charge,
+    parse_check_vat_soap_response, parse_check_vat_soap_response_with_limit, parse_ip2c_response,
+    parse_ip2country_response, vat_prefix_to_country_code,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -433,15 +433,55 @@ async fn rates_stale_fallback_recovers_and_enforces_stale_ttl() {
     );
     assert_eq!(client.call_count(), 2);
 
-    // 48h later (past 24h stale_ttl) with outage -> MUST fail instead of serving expired stale data!
+    // At 23h30m after t4 (within 24h stale_ttl) with outage: stale fallback serves 22.0 and records last_attempt_at.
     client.set_failing("prolonged outage");
-    *clock.lock().expect("clock") = Timestamp::from_str("2025-01-03T04:00:00Z").expect("t48");
-    assert!(
+    *clock.lock().expect("clock") = Timestamp::from_str("2025-01-02T03:30:00Z").expect("t23h30");
+    assert_eq!(
         rates
             .get_rate_for_country_on_date("NL", query_dt, RATE_STANDARD)
             .await
-            .is_err()
+            .expect("stale within ttl"),
+        22.0
     );
+
+    // 31 minutes later: only 31m since last_attempt_at (< 1h refresh_interval), but 24h01m since
+    // fetched_at (> 24h stale_ttl) -> stale fast-path MUST NOT serve past stale_ttl!
+    *clock.lock().expect("clock") = Timestamp::from_str("2025-01-02T04:01:00Z").expect("t24h01");
+    assert!(
+        matches!(
+            rates
+                .get_rate_for_country_on_date("NL", query_dt, RATE_STANDARD)
+                .await,
+            Err(VatError::Client(_))
+        ),
+        "stale fast-path must never serve past stale_ttl even when last_attempt_at is recent"
+    );
+
+    // Implausibly future fetched_at (+2h ahead of clock) must NOT suppress refresh or bypass stale_ttl.
+    let future_store = MemoryRatesStore::new();
+    let future_ts = Timestamp::from_str("2025-01-01T02:00:00Z").expect("future");
+    future_store
+        .save(&table_v1, future_ts)
+        .await
+        .expect("save future");
+    let future_client = StaticRatesClient::failing("down");
+    let future_rates = Rates::builder()
+        .client(future_client.clone())
+        .store(future_store)
+        .clock(FixedClock(t0))
+        .refresh_interval(Duration::from_secs(3600))
+        .stale_ttl(Duration::from_secs(24 * 3600))
+        .build();
+    assert!(
+        matches!(
+            future_rates
+                .get_rate_for_country_on_date("NL", query_dt, RATE_STANDARD)
+                .await,
+            Err(VatError::Client(_))
+        ),
+        "future-dated cache timestamp must not be treated as fresh or within stale_ttl"
+    );
+    assert_eq!(future_client.call_count(), 1);
 }
 
 #[cfg(unix)]
@@ -592,4 +632,36 @@ fn vies_xml_parser_accepts_xsd_boolean_1_and_0_and_rejects_other_values() {
     assert!(parse_check_vat_soap_response(wrap("2").as_bytes()).is_err());
     assert!(parse_check_vat_soap_response(wrap("yes").as_bytes()).is_err());
     assert!(parse_check_vat_soap_response(wrap("tr<!--split-->ue").as_bytes()).is_err());
+    // XML whitespace (space, tab, CR, LF) is allowed; Unicode non-XML whitespace (NBSP) is rejected.
+    assert!(
+        parse_check_vat_soap_response(wrap(" \t\r\ntrue ").as_bytes())
+            .expect("xml ws")
+            .valid
+    );
+    assert!(parse_check_vat_soap_response(wrap("\u{00A0}true").as_bytes()).is_err());
+
+    // Unqualified child elements inside checkVatResponse must be rejected (WSDL elementFormDefault=qualified).
+    let unqualified_valid = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><valid>true</valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(parse_check_vat_soap_response(unqualified_valid).is_err());
+
+    // Mandatory SOAP header (mustUnderstand="1"), duplicate Header, and trailing Header after Body must be rejected.
+    let mandatory_hdr = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Header><x:Req xmlns:x="urn:example" soap:mustUnderstand="1"/></soap:Header><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(parse_check_vat_soap_response(mandatory_hdr).is_err());
+
+    let dup_hdr = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Header/><soap:Header/><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(parse_check_vat_soap_response(dup_hdr).is_err());
+
+    let trailing_hdr = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body><soap:Header/></soap:Envelope>"#;
+    assert!(parse_check_vat_soap_response(trailing_hdr).is_err());
+
+    // Error Display sanitization strips Unicode line/paragraph separators and bounds length strictly.
+    let noisy = format!("line1\u{2028}line2\u{2029}{}", "x".repeat(200));
+    let rendered = VatError::InvalidCountryCode(noisy).to_string();
+    assert!(!rendered.contains('\n') && !rendered.contains('\u{2028}') && !rendered.contains('\u{2029}'));
+    let detail = rendered.strip_prefix("invalid country code ").expect("prefix");
+    assert!(
+        detail.len() <= 128,
+        "sanitized detail exceeded 128 bytes: {}",
+        detail.len()
+    );
 }

@@ -79,4 +79,4 @@ async fn check() -> Result<(), Box<dyn std::error::Error>> {
 
 - **Greece uses `EL` for VAT and `GR` for ISO country codes:** `validate_vat_number_format("EL000000000")` is `true` while `validate_vat_number_format("GR000000000")` is `false`; conversely `Countries::new().is_country_code_in_eu("GR")` is `true` while `"EL"` is `false`.
 - **Async network methods:** VIES lookups, rate fetches, and IP geolocation are `async fn` in Rust; format, country, IP, and reverse-charge checks remain synchronous.
-- **Empty geolocation result is `None`:** PHP returns `""` when geolocation fails or returns `ZZ`; Rust returns `Ok(None)`.
+- **Empty geolocation result is `None`:** PHP's `IP2C` returns `""` on failure or `"ZZ"`, whereas PHP's `IP2Country` returns `""` on failure and `"ZZ"` verbatim; Rust maps all failed lookups and `"ZZ"` to `Ok(None)`.

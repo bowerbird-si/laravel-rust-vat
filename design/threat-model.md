@@ -54,12 +54,15 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
   - XML parser (`roxmltree` with `allow_dtd: false`, `nodes_limit: 512`, and max depth 32) is
     namespace-aware, never resolves external entities, and explicitly rejects any `<!DOCTYPE` or
     `<!ENTITY` declaration with `ViesError::MalformedResponse`.
-  - Enforces one SOAP 1.1 or 1.2 `Envelope`, one `Body`, and one child element (either a SOAP `Fault`
-    or an EC VIES `checkVatResponse` in `urn:ec.europa.eu:taxud:vies:services:checkVat:types`).
-  - Scalar fields (`countryCode`, `vatNumber`, `valid`) must be unique and contain no nested child
+  - Enforces one SOAP 1.1 or 1.2 `Envelope`, at most one leading `Header` (rejecting unsupported
+    `mustUnderstand` blocks), one `Body`, and one child element (either a SOAP `Fault` or an EC VIES
+    `checkVatResponse` in `urn:ec.europa.eu:taxud:vies:services:checkVat:types`).
+  - Scalar fields (`countryCode`, `vatNumber`, `valid`) must be namespace-qualified in
+    `urn:ec.europa.eu:taxud:vies:services:checkVat:types`, unique, and contain no nested child
     elements or splitting comments; `<valid>` must be an `xsd:boolean` (`"true"`, `"false"`, `"1"`,
-    or `"0"`), and returned `countryCode` + `vatNumber` must match the requested VAT number before
-    returning success.
+    or `"0"`) trimmed strictly under XML Schema whitespace rules (`0x20`, `0x09`, `0x0A`, `0x0D`),
+    and returned `countryCode` + `vatNumber` must match the requested VAT number before returning
+    success.
   - SOAP `<Fault>` strings (and HTTP 429/502/503/504 responses) are classified using the 6 upstream
     transient markers (`MS_UNAVAILABLE`, `SERVICE_UNAVAILABLE`, `TIMEOUT`, `MS_MAX_CONCURRENT_REQ`,
     `GLOBAL_MAX_CONCURRENT_REQ`, `IP_BLOCKED`) into `ViesError::ServiceUnavailable`; other faults map
@@ -77,15 +80,19 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
     2 MiB, configurable).
   - Parser (`validate_rates_table`) validates non-empty table, every country key (non-empty ASCII),
     every `effective_from` timestamp/date, and every rate value (`f64::is_finite()` and `0.0..=100.0`).
-    Both `FileRatesStore` and `CacheRatesStore` enforce the byte cap and re-run `validate_rates_table`
-    on every read, treating corrupt or out-of-range cached entries as misses.
+    `FileRatesStore` bounds reads to 2 MiB on the opened handle; `CacheRatesStore` checks `max_bytes`
+    prior to JSON deserialization (requiring a trusted Laravel cache backend with backend-level entry
+    size limits to bound pre-retrieval allocation in `Repository::get`). Both stores re-run
+    `validate_rates_table` on every read, treating corrupt or out-of-range cached entries as misses.
   - `FileRatesStore` refuses symlinks (`symlink_metadata`), validates regular-file type and size on
     the opened handle, creates temp files with `create_new` and `0600` permissions on Unix, and
     publishes atomically via `rename`. Callers must store cache files in a private application-owned
     directory rather than world-writable `/tmp`.
   - On remote `ClientError`, `Rates` falls back to a previously loaded stale cache within its
-    configured `stale_ttl` horizon, tracks fetch timestamps in memory so workers retry after outages
-    instead of pinning stale rates forever, and otherwise propagates the error.
+    configured `stale_ttl` horizon (checked on every stale read and after awaited fetches), rejects
+    implausibly future timestamps so corrupt metadata cannot suppress refreshes, tracks fetch
+    timestamps in memory so workers retry after outages instead of pinning stale rates forever, and
+    otherwise propagates the error.
 
 ### 4. IP geolocation (`Geolocator`, `Ip2cClient`, `Ip2CountryClient`)
 

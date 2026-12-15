@@ -8,18 +8,34 @@ use thiserror::Error;
 /// Maximum byte length for untrusted remote or caller text embedded into public error messages.
 pub(crate) const MAX_ERROR_DETAIL_BYTES: usize = 128;
 
-/// Sanitizes and bounds untrusted text so `Display` output stays single-line and log-safe.
+/// Sanitizes and bounds untrusted text so `Display` output stays single-line and strictly within
+/// [`MAX_ERROR_DETAIL_BYTES`] bytes (including any `"..."` truncation suffix).
 pub(crate) fn sanitize_error_detail(raw: &str) -> String {
-    let mut out = String::new();
+    const ELLIPSIS: &str = "...";
+    let mut cleaned = String::new();
     for ch in raw.chars() {
-        let safe = if ch.is_control() { ' ' } else { ch };
-        if out.len() + safe.len_utf8() > MAX_ERROR_DETAIL_BYTES {
-            out.push_str("...");
+        let safe = if ch.is_control() || matches!(ch, '\u{0085}' | '\u{2028}' | '\u{2029}') {
+            ' '
+        } else {
+            ch
+        };
+        cleaned.push(safe);
+    }
+    let trimmed = cleaned.trim();
+    if trimmed.len() <= MAX_ERROR_DETAIL_BYTES {
+        return trimmed.to_owned();
+    }
+
+    let prefix_budget = MAX_ERROR_DETAIL_BYTES.saturating_sub(ELLIPSIS.len());
+    let mut out = String::with_capacity(MAX_ERROR_DETAIL_BYTES);
+    for ch in trimmed.chars() {
+        if out.len() + ch.len_utf8() > prefix_budget {
             break;
         }
-        out.push(safe);
+        out.push(ch);
     }
-    out.trim().to_owned()
+    out.push_str(ELLIPSIS);
+    out
 }
 
 /// Top-level error returned by VAT country, rate, and geolocation operations.
@@ -29,11 +45,11 @@ pub(crate) fn sanitize_error_detail(raw: &str) -> String {
 #[non_exhaustive]
 pub enum VatError {
     /// The supplied ISO-3166-1-alpha2 country code is not recognized.
-    #[error("invalid country code {0}")]
+    #[error("invalid country code {}", sanitize_error_detail(.0))]
     InvalidCountryCode(String),
 
     /// No rate period covers the requested country on the requested date.
-    #[error("unable to find a rate for country {country} on {date}")]
+    #[error("unable to find a rate for country {} on {}", sanitize_error_detail(.country), sanitize_error_detail(.date))]
     RateNotFound {
         /// The requested country code.
         country: String,
@@ -42,11 +58,11 @@ pub enum VatError {
     },
 
     /// The requested rate level (for example `"standard"` or `"reduced"`) is not defined in the resolved period.
-    #[error("invalid rate level: {0}")]
+    #[error("invalid rate level: {}", sanitize_error_detail(.0))]
     InvalidRateLevel(String),
 
     /// The requested geolocation service name is not recognized.
-    #[error("invalid geolocation service: {0}")]
+    #[error("invalid geolocation service: {}", sanitize_error_detail(.0))]
     InvalidGeolocationService(String),
 
     /// The remote rates or geolocation client failed.
@@ -58,7 +74,7 @@ pub enum VatError {
     Vies(#[from] ViesError),
 
     /// Reading or writing the rates cache store failed.
-    #[error("rates cache error: {0}")]
+    #[error("rates cache error: {}", sanitize_error_detail(.0))]
     Cache(String),
 }
 
@@ -69,7 +85,7 @@ pub enum VatError {
 #[non_exhaustive]
 pub enum ClientError {
     /// Transport failure or non-success HTTP status from the remote service.
-    #[error("HTTP client error (status {status:?}): {message}")]
+    #[error("HTTP client error (status {status:?}): {}", sanitize_error_detail(.message))]
     Http {
         /// HTTP status code if a response was received.
         status: Option<u16>,
@@ -89,11 +105,11 @@ pub enum ClientError {
     },
 
     /// The remote payload could not be parsed or failed structural validation.
-    #[error("malformed response: {0}")]
+    #[error("malformed response: {}", sanitize_error_detail(.0))]
     MalformedResponse(String),
 
     /// Client configuration is invalid (for example, non-HTTPS URL without opt-in).
-    #[error("invalid client configuration: {0}")]
+    #[error("invalid client configuration: {}", sanitize_error_detail(.0))]
     InvalidConfig(String),
 }
 
@@ -110,7 +126,7 @@ pub enum ViesError {
     ///
     /// PHP equivalent: `Ibericode\Vat\Vies\ViesServiceUnavailableException`.
     /// Callers should retry with backoff rather than marking the VAT number as invalid or valid.
-    #[error("VIES service unavailable ({code:?}): {message}")]
+    #[error("VIES service unavailable ({:?}): {}", .code.as_deref().map(sanitize_error_detail), sanitize_error_detail(.message))]
     ServiceUnavailable {
         /// Optional bounded SOAP fault code or HTTP status marker.
         code: Option<String>,
@@ -121,7 +137,7 @@ pub enum ViesError {
     /// Definitive SOAP fault returned by VIES (for example `INVALID_INPUT`).
     ///
     /// PHP equivalent: `Ibericode\Vat\Vies\ViesException`.
-    #[error("VIES fault ({code:?}): {message}")]
+    #[error("VIES fault ({:?}): {}", .code.as_deref().map(sanitize_error_detail), sanitize_error_detail(.message))]
     Fault {
         /// Optional bounded SOAP fault code.
         code: Option<String>,
@@ -131,15 +147,15 @@ pub enum ViesError {
 
     /// The VIES response XML was malformed, contained forbidden DTD/entity constructs,
     /// mismatched the requested VAT identity, or omitted a valid `<valid>` boolean element.
-    #[error("malformed VIES response: {0}")]
+    #[error("malformed VIES response: {}", sanitize_error_detail(.0))]
     MalformedResponse(String),
 
     /// The country code or VAT number failed pre-request input validation.
-    #[error("invalid VIES request input: {0}")]
+    #[error("invalid VIES request input: {}", sanitize_error_detail(.0))]
     InvalidInput(String),
 
     /// Underlying HTTP transport or unexpected HTTP status failure.
-    #[error("VIES HTTP error (status {status:?}): {message}")]
+    #[error("VIES HTTP error (status {status:?}): {}", sanitize_error_detail(.message))]
     Http {
         /// HTTP status code if received.
         status: Option<u16>,
@@ -159,7 +175,7 @@ pub enum ViesError {
     },
 
     /// Client configuration is invalid.
-    #[error("invalid VIES client configuration: {0}")]
+    #[error("invalid VIES client configuration: {}", sanitize_error_detail(.0))]
     InvalidConfig(String),
 }
 

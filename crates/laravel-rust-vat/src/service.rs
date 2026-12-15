@@ -137,7 +137,13 @@ impl VatService {
         validate_vat_number_format(vat_number)
     }
 
-    /// Checks whether a B2B intra-community supply qualifies for EU VAT reverse charge.
+    /// Preliminary helper for EU B2B cross-border reverse-charge eligibility across the 27 EU VAT
+    /// Directive member states (excluding `AX`, `GF`, `GP`, `MQ`, `RE`, `YT`, and goods-only `XI`).
+    ///
+    /// Not a complete tax determination: callers must still verify that the VIES-validated VAT
+    /// number belongs to the buyer (including matching its prefix via
+    /// [`vat_prefix_to_country_code`](laravel_rust_vat_core::vat_prefix_to_country_code)) and apply
+    /// place-of-supply rules.
     #[must_use]
     pub fn is_eu_reverse_charge(
         &self,

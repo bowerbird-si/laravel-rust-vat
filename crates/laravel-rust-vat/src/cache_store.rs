@@ -12,10 +12,17 @@ use crate::config::{DEFAULT_RATES_CACHE_KEY, DEFAULT_RATES_STALE_TTL};
 
 /// Stores EU VAT rates in a Laravel for Rust cache [`Repository`].
 ///
-/// Persists [`CachedRates`] as a size-bounded JSON string under a single cache key with TTL
-/// `stale_ttl`. On read, rejects oversized payloads (`> max_bytes`), malformed JSON, and entries
-/// failing [`validate_rates_table`] (negative, `> 100`, or non-finite rates), treating them as
-/// cache misses.
+/// Persists [`CachedRates`] as a JSON string under a single cache key with TTL `stale_ttl`.
+/// On read, enforces `max_bytes` before JSON deserialization and runs [`validate_rates_table`]
+/// (rejecting oversized payloads, malformed JSON, and negative, `> 100`, or non-finite rates as
+/// cache misses).
+///
+/// # Trust boundary
+///
+/// `Repository::get::<String>` allocates the stored string from the underlying Laravel cache
+/// backend before `max_bytes` can be checked. Deployments must use a trusted cache backend with
+/// backend-level entry size limits (for example, Redis `proto-max-bulk-len` or store limits) to
+/// cap worker memory allocation prior to retrieval.
 #[derive(Clone)]
 pub struct CacheRatesStore {
     target: CacheTarget,

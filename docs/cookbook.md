@@ -16,7 +16,9 @@ use laravel_rust_vat::{
 
 #[derive(Debug, PartialEq)]
 enum TaxDecision {
-    ReverseCharge,
+    /// Preliminary reverse-charge candidate; confirm buyer ownership (`vies_info`),
+    /// goods/services place-of-supply rules, and special territories before zero-rating.
+    ReverseChargeCandidate,
     ChargeVat(f64),
     OutsideEu,
     DeferViesCheck,
@@ -40,7 +42,7 @@ async fn decide_tax<C: ViesClient + Sync>(
     {
         match validator.validate_vat_number(vat).await {
             Ok(true) if is_eu_reverse_charge(seller_country, buyer_country, true) => {
-                return Ok(TaxDecision::ReverseCharge);
+                return Ok(TaxDecision::ReverseChargeCandidate);
             }
             Ok(true | false) => {}
             Err(err) if err.is_unavailable() => return Ok(TaxDecision::DeferViesCheck),

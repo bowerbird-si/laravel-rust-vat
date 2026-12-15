@@ -294,10 +294,13 @@ fn xml_escape(input: &str) -> String {
 /// Enforces:
 /// - Response byte cap (`DEFAULT_VIES_MAX_RESPONSE_BYTES`) and valid UTF-8
 /// - Rejection of `<!DOCTYPE` / `<!ENTITY` / DTD declarations
-/// - SOAP 1.1 or SOAP 1.2 `Envelope` namespace and a single `Body` child in that namespace
+/// - SOAP 1.1 or SOAP 1.2 `Envelope` namespace, optional single leading `Header` (rejecting
+///   unsupported `mustUnderstand` blocks), and a single `Body` child in that namespace
 /// - Either a single SOAP `Fault` or a single `checkVatResponse` in the EC VIES namespace
-/// - Unique text-only `<countryCode>`, `<vatNumber>`, and strictly `"true"`/`"false"` `<valid>`
-///   elements (no child elements inside leaf fields)
+/// - Namespace-qualified (`urn:ec.europa.eu:taxud:vies:services:checkVat:types`) text-only
+///   `<countryCode>`, `<vatNumber>`, and `<valid>` elements (no child elements inside leaf fields),
+///   with `<valid>` matching `xsd:boolean` (`"true"`, `"false"`, `"1"`, or `"0"`) under XML Schema
+///   whitespace rules (`0x20`, `0x09`, `0x0A`, `0x0D`)
 ///
 /// # Errors
 ///
@@ -358,9 +361,19 @@ pub fn parse_check_vat_soap_response_with_limit(
         }
     };
 
+    let mut seen_header = false;
     let mut body_node: Option<Node<'_, '_>> = None;
     for child in root.children().filter(Node::is_element) {
         match (child.tag_name().namespace(), child.tag_name().name()) {
+            (Some(ns), "Header") if ns == soap_ns => {
+                if seen_header || body_node.is_some() {
+                    return Err(ViesError::MalformedResponse(
+                        "SOAP Envelope may contain at most one Header before Body".to_owned(),
+                    ));
+                }
+                validate_soap_header(child, soap_ns)?;
+                seen_header = true;
+            }
             (Some(ns), "Body") if ns == soap_ns => {
                 if body_node.is_some() {
                     return Err(ViesError::MalformedResponse(
@@ -369,7 +382,6 @@ pub fn parse_check_vat_soap_response_with_limit(
                 }
                 body_node = Some(child);
             }
-            (Some(ns), "Header") if ns == soap_ns => {}
             _ => {
                 return Err(ViesError::MalformedResponse(
                     "unexpected element directly inside SOAP Envelope".to_owned(),
@@ -431,6 +443,42 @@ fn read_strict_scalar_text(node: Node<'_, '_>, allow_comments: bool) -> Result<S
     Ok(text)
 }
 
+/// Trims only XML 1.0 / XML Schema whitespace characters (`#x20`, `#x9`, `#xD`, `#xA`).
+fn trim_xml_whitespace(input: &str) -> &str {
+    input.trim_matches(|ch| matches!(ch, ' ' | '\t' | '\r' | '\n'))
+}
+
+/// Validates a SOAP `Header`: rejects any header block carrying `mustUnderstand="1"` or `"true"`
+/// addressed to this recipient, since this client implements no SOAP header extensions.
+fn validate_soap_header(header: Node<'_, '_>, soap_ns: &str) -> Result<(), ViesError> {
+    const SOAP_1_2_ROLE_NONE: &str = "http://www.w3.org/2003/05/soap-envelope/role/none";
+
+    for block in header.children().filter(Node::is_element) {
+        if let Some(must_understand) = block.attribute((soap_ns, "mustUnderstand")) {
+            let mandatory = match trim_xml_whitespace(must_understand) {
+                "1" | "true" => true,
+                "0" | "false" => false,
+                _ => {
+                    return Err(ViesError::MalformedResponse(
+                        "invalid SOAP mustUnderstand attribute value".to_owned(),
+                    ));
+                }
+            };
+            if mandatory {
+                let role_is_none = soap_ns == SOAP_1_2_NS
+                    && block.attribute((SOAP_1_2_NS, "role")).map(trim_xml_whitespace)
+                        == Some(SOAP_1_2_ROLE_NONE);
+                if !role_is_none {
+                    return Err(ViesError::MalformedResponse(
+                        "unsupported mandatory SOAP header block".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, ViesError> {
     let mut country_code: Option<String> = None;
     let mut vat_number: Option<String> = None;
@@ -440,12 +488,11 @@ fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, Vie
     let mut address: Option<String> = None;
 
     for child in node.children().filter(Node::is_element) {
-        // EC VIES children live either in VIES_TYPES_NS or unqualified (elementFormDefault).
-        if let Some(ns) = child.tag_name().namespace()
-            && ns != VIES_TYPES_NS
-        {
+        // Per the EC VIES WSDL (`elementFormDefault="qualified"`), all checkVatResponse
+        // fields must be qualified in `VIES_TYPES_NS`.
+        if child.tag_name().namespace() != Some(VIES_TYPES_NS) {
             return Err(ViesError::MalformedResponse(
-                "unexpected namespace inside checkVatResponse".to_owned(),
+                "checkVatResponse child element must be in the EC VIES namespace".to_owned(),
             ));
         }
 
@@ -456,7 +503,7 @@ fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, Vie
                         "duplicate countryCode element".to_owned(),
                     ));
                 }
-                country_code = Some(read_strict_scalar_text(child, false)?.trim().to_owned());
+                country_code = Some(trim_xml_whitespace(&read_strict_scalar_text(child, false)?).to_owned());
             }
             "vatNumber" => {
                 if vat_number.is_some() {
@@ -464,7 +511,7 @@ fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, Vie
                         "duplicate vatNumber element".to_owned(),
                     ));
                 }
-                vat_number = Some(read_strict_scalar_text(child, false)?.trim().to_owned());
+                vat_number = Some(trim_xml_whitespace(&read_strict_scalar_text(child, false)?).to_owned());
             }
             "requestDate" => {
                 if request_date.is_some() {
@@ -472,7 +519,7 @@ fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, Vie
                         "duplicate requestDate element".to_owned(),
                     ));
                 }
-                let val = read_strict_scalar_text(child, false)?.trim().to_owned();
+                let val = trim_xml_whitespace(&read_strict_scalar_text(child, false)?).to_owned();
                 request_date = if val.is_empty() { None } else { Some(val) };
             }
             "valid" => {
@@ -498,12 +545,12 @@ fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, Vie
                 address = if val.is_empty() { None } else { Some(val) };
             }
             _ => {
-                // Ignore unknown optional VIES extension fields only if they have no unexpected structure.
+                // Ignore unknown optional VIES extension fields in VIES_TYPES_NS.
             }
         }
     }
 
-    let valid = match valid_raw.as_deref().map(str::trim) {
+    let valid = match valid_raw.as_deref().map(trim_xml_whitespace) {
         Some("true" | "1") => true,
         Some("false" | "0") => false,
         Some(_) => {

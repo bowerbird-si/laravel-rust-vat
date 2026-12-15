@@ -514,7 +514,7 @@ impl HttpRatesClientBuilder {
         let allow_http = self.allow_insecure_http;
         let expected_origin = parsed.origin();
         let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() >= max_redirects {
+            if attempt.previous().len() > max_redirects {
                 return attempt.error("too many redirects");
             }
             if !allow_http && attempt.url().scheme() != "https" {
@@ -1205,8 +1205,9 @@ impl Rates {
         let needs_reload = match guard.as_ref() {
             None => true,
             Some(entry) if entry.stale => {
-                // Retry immediately if refresh_interval is zero, or once refresh_interval has passed since last attempt.
-                self.refresh_interval.is_zero()
+                // Never serve a stale entry past stale_ttl even if a recent refresh failed.
+                !is_within_stale_horizon(entry.fetched_at, now, self.stale_ttl)
+                    || self.refresh_interval.is_zero()
                     || !is_cache_fresh(entry.last_attempt_at, now, self.refresh_interval)
             }
             Some(entry) => !is_cache_fresh(entry.fetched_at, now, self.refresh_interval),
@@ -1311,14 +1312,17 @@ impl Rates {
                 })
             }
             Err(err) => {
-                if let Some(mut stale) = stale_fallback {
+                let post_fetch_now = self.clock.now();
+                if let Some(mut stale) = stale_fallback
+                    && is_within_stale_horizon(stale.fetched_at, post_fetch_now, self.stale_ttl)
+                {
                     sort_periods_descending(&mut stale.table);
                     tracing::warn!("vat: remote rates fetch failed; serving stale cached rates");
                     Ok(MemoryCache {
                         table: stale.table,
                         fetched_at: stale.fetched_at,
                         stale: true,
-                        last_attempt_at: now,
+                        last_attempt_at: post_fetch_now,
                     })
                 } else {
                     Err(VatError::Client(err))
@@ -1328,12 +1332,19 @@ impl Rates {
     }
 }
 
+/// Maximum tolerated clock skew (in seconds) when a cached `fetched_at` is slightly ahead of `now`.
+/// Larger future timestamps are treated as untrusted so they cannot suppress refreshes or stale expiry.
+const MAX_FUTURE_CLOCK_SKEW_SECS: i64 = 5;
+
 fn is_cache_fresh(fetched_at: Timestamp, now: Timestamp, refresh_interval: Duration) -> bool {
     if refresh_interval.is_zero() {
         return false;
     }
+    if now.as_second().saturating_sub(fetched_at.as_second()) < -MAX_FUTURE_CLOCK_SKEW_SECS {
+        return false;
+    }
     let Ok(elapsed) = now.duration_since(fetched_at).try_into() else {
-        // fetched_at is in the future relative to now (clock skew); treat as fresh.
+        // Within the small tolerated clock-skew window (<= 5s ahead of now).
         return true;
     };
     let elapsed: Duration = elapsed;
@@ -1341,6 +1352,9 @@ fn is_cache_fresh(fetched_at: Timestamp, now: Timestamp, refresh_interval: Durat
 }
 
 fn is_within_stale_horizon(fetched_at: Timestamp, now: Timestamp, stale_ttl: Option<Duration>) -> bool {
+    if now.as_second().saturating_sub(fetched_at.as_second()) < -MAX_FUTURE_CLOCK_SKEW_SECS {
+        return false;
+    }
     let Some(limit) = stale_ttl else {
         return true;
     };

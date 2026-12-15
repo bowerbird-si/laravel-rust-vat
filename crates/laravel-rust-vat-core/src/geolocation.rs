@@ -172,7 +172,7 @@ fn build_geo_http_client(
     let max_redirects = DEFAULT_GEOLOCATION_MAX_REDIRECTS;
     let expected_origin = parsed.origin();
     let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
-        if attempt.previous().len() >= max_redirects {
+        if attempt.previous().len() > max_redirects {
             return attempt.error("too many redirects");
         }
         if !allow_insecure_http && attempt.url().scheme() != "https" {
