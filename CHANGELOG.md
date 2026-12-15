@@ -6,6 +6,12 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
+### Fixed
+
+- describe Rust geolocation and input handling neutrally
+
 ## [0.1.0] - 2026-12-15
 
 ### Added
