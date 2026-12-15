@@ -1,0 +1,13 @@
+{
+    "name": "bowerbird-si/laravel-rust-vat-conformance",
+    "description": "The PHP oracle for laravel-rust-vat's conformance fixtures.",
+    "type": "project",
+    "license": "MIT",
+    "require": {
+        "php": "^8.4",
+        "ibericode/vat": "2.2.2"
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

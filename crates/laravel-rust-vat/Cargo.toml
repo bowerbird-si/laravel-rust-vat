@@ -1,0 +1,20 @@
+[package]
+name = "laravel-rust-vat"
+description = "Rust port of ibericode/vat: EU VAT number validation, VIES verification, EU VAT rates, country helpers, and IP geolocation. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-vat"
+readme = "README.md"
+keywords = ["laravel", "vat", "ibericode"]
+categories = ["web-programming"]
+include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true
