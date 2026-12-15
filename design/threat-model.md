@@ -24,12 +24,11 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
 
 ### 1. User input to `Validator` and `VatRule`
 
-- **Threats:** oversized strings causing CPU/memory DoS; trailing newline bypass (`DE000000000\n`
-  matches PHP's PCRE `$` anchor); non-ASCII homoglyphs; XML injection if raw input reaches VIES.
+- **Threats:** oversized strings causing CPU/memory DoS; trailing newlines or control characters
+  appended to VAT inputs; non-ASCII homoglyphs; untrusted characters reaching SOAP request fields.
 - **Mitigations:**
   - Cap VAT input length (max 64 bytes) and IP input length (max 128 bytes) before parsing.
-  - Strict full-string byte/character validation without PCRE `$` trailing-newline matching; any
-    trailing `\n` or control character is rejected.
+  - Strict full-string ASCII validation; any trailing newline or control character is rejected.
   - No regex backtracking engine needed: all 29 EU/VIES prefix format rules are implemented as
     linear-time hand-written ASCII matchers (`O(n)` guaranteed).
   - `validate_vat_number` short-circuits on format failure and never sends unvalidated strings to VIES.
@@ -49,8 +48,8 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
   - Connect and total request timeouts bounded (default 10 seconds, configurable).
   - Response body read in bounded chunks with a hard byte cap (default 64 KiB, configurable).
   - Request construction rejects any `country_code` outside 2 ASCII uppercase letters and any
-    `vat_number` containing control chars or non-ASCII/invalid characters, AND XML-escapes all
-    interpolated text.
+    `vat_number` containing control chars or non-ASCII/invalid characters, and XML-escapes request
+    values before building the SOAP envelope.
   - XML parser (`roxmltree` with `allow_dtd: false`, `nodes_limit: 512`, and max depth 32) is
     namespace-aware, never resolves external entities, and explicitly rejects any `<!DOCTYPE` or
     `<!ENTITY` declaration with `ViesError::MalformedResponse`.
@@ -96,9 +95,9 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
 
 ### 4. IP geolocation (`Geolocator`, `Ip2cClient`, `Ip2CountryClient`)
 
-- **Threats:** URL path traversal / query injection when untrusted strings are passed to
-  `locate_ip_address` (e.g., `../../admin` or `192.0.2.1&extra=1`); SSRF against private/internal
-  IPs or via redirects; oversized or spoofed responses returning non-country strings.
+- **Threats:** malformed or non-IP strings passed to `locate_ip_address` (such as strings containing
+  path or query delimiters); redirect chains to unintended hosts; oversized or malformed responses
+  returning non-country strings.
 - **Mitigations:**
   - `locate_ip_address` validates the input with `std::net::IpAddr::from_str` before building any
     outbound URL. Empty or non-IP strings return `Ok(None)` without making an HTTP request.

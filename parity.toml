@@ -308,7 +308,7 @@ id = "geolocation.ip_validation"
 upstream = "Geolocation clients reject non-IP strings before constructing outbound HTTP URLs"
 status = "diverged"
 core = false
-reason = "Rust parses inputs as IpAddr before issuing outbound geolocation requests (PHP IP2Country interpolates raw input into the query string and IP2C URL-encodes arbitrary non-empty strings); Rust also rejects ZZ on IP2Country and non-1 status on IP2C."
+reason = "Rust accepts only a valid IP address here and makes no request otherwise; PHP passes the string through. Rust also maps ZZ to None on IP2Country and requires status == 1 on IP2C."
 tests = [
   "crates/laravel-rust-vat-core/tests/vies_and_http.rs::geolocation_parsers_and_ip_validation",
 ]
