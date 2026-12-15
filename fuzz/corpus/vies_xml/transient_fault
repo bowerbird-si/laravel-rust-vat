@@ -1,0 +1,1 @@
+<soap:Envelope><soap:Body><soap:Fault><faultstring>MS_UNAVAILABLE</faultstring></soap:Fault></soap:Body></soap:Envelope>

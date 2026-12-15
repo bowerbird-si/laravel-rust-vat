@@ -27,7 +27,7 @@ count = 234
 source = "self"
 
 [parity]
-level = "partial"
+level = "full"
 verified = 2026-12-15
 
 # --- Countries ---
@@ -35,163 +35,279 @@ verified = 2026-12-15
 [[ability]]
 id = "countries.list"
 upstream = "Countries (Iterator over all 250 ISO-3166-1-alpha2 country codes plus XI)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_countries",
+  "conformance/cases/countries.json#countries-all-entries",
+]
 
 [[ability]]
 id = "countries.has_code"
 upstream = "Countries::hasCountryCode(string $code)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_countries",
+  "conformance/cases/countries.json#countries-has-nl",
+]
 
 [[ability]]
 id = "countries.get_name"
 upstream = "Countries::offsetGet(string $code)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_countries",
+  "conformance/cases/countries.json#countries-get-nl",
+]
 
 [[ability]]
 id = "countries.eu_codes"
 upstream = "Countries::getCountryCodesInEU()"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_countries",
+  "conformance/cases/countries.json#countries-eu-codes",
+]
 
 [[ability]]
 id = "countries.is_eu"
 upstream = "Countries::isCountryCodeInEU(string $code)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_countries",
+  "conformance/cases/countries.json#countries-is-eu-nl",
+]
 
 [[ability]]
 id = "countries.immutable"
 upstream = "Countries::offsetSet() and Countries::offsetUnset() throw Exception"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Countries is a read-only zero-sized type in Rust, so mutation is prevented at compile time rather than throwing at runtime."
+tests = [
+  "conformance/cases/countries.json#countries-immutable-set",
+  "conformance/cases/countries.json#countries-immutable-unset",
+]
 
 # --- Validator ---
 
 [[ability]]
 id = "validator.vat_format"
 upstream = "Validator::validateVatNumberFormat(string $vatNumber)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_validator",
+  "conformance/cases/validator.json#vat-format-valid-nl",
+  "conformance/cases/validator.json#vat-format-invalid-gr-iso-prefix",
+]
 
 [[ability]]
 id = "validator.vat_format_trailing_newline"
 upstream = "Validator::validateVatNumberFormat() trailing newline matching"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Rust rejects trailing newlines in VAT numbers for strict input handling; PHP's PCRE $ anchor without the D modifier accepts a trailing newline."
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_validator",
+  "conformance/cases/validator.json#vat-format-trailing-newline-php",
+]
 
 [[ability]]
 id = "validator.vat_existence"
 upstream = "Validator::validateVatNumber(string $vatNumber)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_validator",
+  "conformance/cases/validator.json#vat-existence-valid",
+  "conformance/cases/validator.json#vat-existence-gr-short-circuits",
+  "conformance/cases/validator.json#vat-existence-vies-unavailable",
+]
 
 [[ability]]
 id = "validator.country_code"
 upstream = "Validator::validateCountryCode(string $countryCode)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_validator",
+  "conformance/cases/validator.json#country-code-valid-nl",
+]
 
 [[ability]]
 id = "validator.ip_address"
 upstream = "Validator::validateIpAddress(string $ipAddress)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_validator",
+  "conformance/cases/validator.json#ip-valid-testnet1",
+  "conformance/cases/validator.json#ip-invalid-ipv6-mapped-pub",
+]
 
 # --- VIES ---
 
 [[ability]]
 id = "vies.check_vat"
 upstream = "Vies\\Client::checkVat(string $countryCode, string $vatNumber)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_vies",
+  "conformance/cases/vies.json#vies-check-vat-valid",
+  "conformance/cases/vies.json#vies-check-vat-missing-valid",
+]
 
 [[ability]]
 id = "vies.get_info"
 upstream = "Vies\\Client::getInfo(string $countryCode, string $vatNumber)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_vies",
+  "conformance/cases/vies.json#vies-get-info-synthetic",
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::http_vies_client_handles_valid_faults_outages_and_bounds",
+]
 
 [[ability]]
 id = "vies.transient_faults"
 upstream = "Vies\\ViesServiceUnavailableException::isTransientFault(string $faultString)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_vies",
+  "conformance/cases/vies.json#vies-transient-ms-unavailable",
+  "conformance/cases/vies.json#vies-definitive-invalid-input",
+]
 
 [[ability]]
 id = "vies.timeout"
 upstream = "Vies\\Client::__construct(int $timeout = 10)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::vies_client_enforces_https_by_default_and_stores_timeout",
+]
 
 # --- Rates ---
 
 [[ability]]
 id = "rates.rate_standard_const"
 upstream = "Rates::RATE_STANDARD"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "conformance/cases/rates.json#rates-constant-standard",
+]
 
 [[ability]]
 id = "rates.for_country"
 upstream = "Rates::getRateForCountry(string $countryCode, string $level = 'standard')"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates_for_country_today",
+]
 
 [[ability]]
 id = "rates.for_country_on_date"
 upstream = "Rates::getRateForCountryOnDate(string $countryCode, DateTimeInterface $datetime, string $level = 'standard')"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "conformance/cases/rates.json#rates-on-date-2011-standard",
+  "conformance/cases/rates.json#rates-on-date-2025-super-reduced",
+]
 
 [[ability]]
 id = "rates.file_cache"
 upstream = "Rates JSON file cache (storagePath, refreshInterval = 43200, atomic write, corrupt-cache recovery)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "conformance/cases/rates.json#rates-cache-roundtrip",
+  "conformance/cases/rates.json#rates-cache-unreadable-garbage",
+]
 
 [[ability]]
 id = "rates.stale_fallback"
 upstream = "Rates falls back to stale cache when remote Client throws ClientException"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "conformance/cases/rates.json#rates-cache-stale-fallback",
+  "conformance/cases/rates.json#rates-cache-missing-client-error",
+]
 
 [[ability]]
 id = "rates.client_parse"
 upstream = "Clients\\IbericodeVatRatesClient::fetch() and JSON response parsing"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "conformance/cases/rates.json#rates-client-parse-valid",
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::http_rates_client_fetches_and_enforces_bounds",
+]
 
 [[ability]]
 id = "rates.period"
 upstream = "Period (effective_from, getRate, getRates)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "conformance/cases/rates.json#rates-on-date-unsorted-periods",
+]
 
 # --- Geolocation ---
 
 [[ability]]
 id = "geolocation.geolocator"
 upstream = "Geolocator::__construct(string $service = 'ip2c.org') and locateIpAddress(string $ipAddress)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_geolocation",
+  "conformance/cases/geolocation.json#geolocator-default-construct",
+  "conformance/cases/geolocation.json#geolocator-invalid-service",
+]
 
 [[ability]]
 id = "geolocation.ip2c"
 upstream = "Geolocation\\IP2C::locateIpAddress(string $ipAddress)"
-status = "planned"
+status = "covered"
 core = true
+tests = [
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::geolocation_parsers_and_ip_validation",
+  "conformance/cases/geolocation.json#geolocator-empty-ip-ip2c",
+]
 
 [[ability]]
 id = "geolocation.ip2country"
 upstream = "Geolocation\\IP2Country::locateIpAddress(string $ipAddress)"
-status = "planned"
+status = "covered"
 core = false
+tests = [
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::geolocation_parsers_and_ip_validation",
+  "conformance/cases/geolocation.json#geolocator-empty-ip-ip2country",
+]
 
 [[ability]]
 id = "geolocation.ip_validation"
 upstream = "Geolocation clients reject non-IP strings before constructing outbound HTTP URLs"
-status = "planned"
+status = "diverged"
 core = false
+reason = "Rust validates IP address syntax before issuing outbound geolocation HTTP requests to prevent path and query injection; PHP interpolates any non-empty string."
+tests = [
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::geolocation_parsers_and_ip_validation",
+]

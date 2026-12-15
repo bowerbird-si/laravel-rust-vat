@@ -1,0 +1,33 @@
+[package]
+name = "laravel-rust-vat-core"
+description = "Rust port of ibericode/vat: framework-free EU VAT number validation, VIES verification, EU VAT rates, country helpers, and IP geolocation. Community package, not affiliated with Laravel."
+documentation = "https://docs.rs/laravel-rust-vat-core"
+readme = "README.md"
+keywords = ["laravel", "vat", "vies", "ibericode", "eu-vat"]
+categories = ["web-programming", "internationalization"]
+include = ["src/**", "LICENSES/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Code is MIT; the embedded ISO-3166-1-alpha2 country names come from ibericode/vat (Symfony Intl 6.3 / ICU 74.1) under Unicode-3.0.
+license = "MIT AND Unicode-3.0"
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+
+[dependencies]
+jiff.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "io-util"] }
+
+[lints]
+workspace = true

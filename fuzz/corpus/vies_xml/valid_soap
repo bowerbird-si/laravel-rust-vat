@@ -1,0 +1,1 @@
+<soap:Envelope><soap:Body><checkVatResponse><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><valid>true</valid></checkVatResponse></soap:Body></soap:Envelope>

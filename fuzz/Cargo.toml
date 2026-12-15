@@ -1,0 +1,40 @@
+[package]
+name = "laravel-rust-vat-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+laravel-rust-vat-core = { path = "../crates/laravel-rust-vat-core" }
+
+[[bin]]
+name = "vat_format"
+path = "fuzz_targets/vat_format.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "vies_xml"
+path = "fuzz_targets/vies_xml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "rates_json"
+path = "fuzz_targets/rates_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "geolocation_parse"
+path = "fuzz_targets/geolocation_parse.rs"
+test = false
+doc = false
+bench = false
