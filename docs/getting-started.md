@@ -9,16 +9,16 @@ Install `laravel-rust-vat` in a Laravel for Rust application or use `laravel-rus
 
 ## Install
 
-Add the crate from Git before the first crates.io release:
+Add `laravel-rust-vat` to your Laravel for Rust application:
 
 ```shellscript
-cargo add --git https://github.com/bowerbird-si/laravel-rust-vat laravel-rust-vat
+cargo add laravel-rust-vat
 ```
 
 For a framework-free binary or library, depend on `laravel-rust-vat-core` instead:
 
 ```shellscript
-cargo add --git https://github.com/bowerbird-si/laravel-rust-vat laravel-rust-vat-core
+cargo add laravel-rust-vat-core
 ```
 
 ## Minimal example

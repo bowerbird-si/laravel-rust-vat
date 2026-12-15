@@ -1,7 +1,7 @@
 # laravel-rust-vat
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-vat/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-vat/actions/workflows/ci.yml) [![status: pre-release](https://img.shields.io/badge/status-pre--release-orange?style=flat)](#status-and-licence) [![docs](https://img.shields.io/badge/docs-guide-blue?style=flat&logo=readthedocs)](https://github.com/bowerbird-si/laravel-rust-vat/blob/main/docs/index.md) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20234%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT AND Unicode-3.0](https://img.shields.io/badge/licence-MIT%20AND%20Unicode--3.0-blue?style=flat)](#status-and-licence)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-vat/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-vat/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-vat?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-vat) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-vat?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-vat) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20234%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT AND Unicode-3.0](https://img.shields.io/badge/licence-MIT%20AND%20Unicode--3.0-blue?style=flat)](#status-and-licence)
 <!-- /kit:badges -->
 
 Rust port of [`ibericode/vat`](https://github.com/ibericode/vat): EU VAT number validation, VIES verification, EU VAT rates, country helpers, and IP geolocation.
@@ -9,13 +9,13 @@ Rust port of [`ibericode/vat`](https://github.com/ibericode/vat): EU VAT number 
 It aims to produce the same output as the PHP package on Laravel for Rust, and is tested against fixtures
 that PHP itself generates.
 
-**Status:** in development, not released yet.
+**Status:** alpha — public API may still change before 1.0.
 
 ## Quick start
 
 ```toml
 [dependencies]
-laravel-rust-vat = { git = "https://github.com/bowerbird-si/laravel-rust-vat" }
+laravel-rust-vat = "0.1"
 ```
 
 ```rust

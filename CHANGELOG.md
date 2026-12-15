@@ -6,6 +6,8 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-15
+
 ### Added
 
 - `laravel-rust-vat-core`: framework-free Rust port of `ibericode/vat` 2.2.2 verified against 234 PHP 8.4.27 conformance fixtures:
