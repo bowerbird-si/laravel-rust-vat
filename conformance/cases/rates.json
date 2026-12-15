@@ -1,0 +1,94 @@
+{
+  "group": "rates",
+  "cases": [
+    { "id": "rates-constant-standard", "fn": "rates.constant_standard" },
+    {
+      "id": "rates-on-date-2011-standard",
+      "fn": "rates.on_date",
+      "country": "NL",
+      "date": "2011-01-01T00:00:00+00:00",
+      "level": "standard"
+    },
+    {
+      "id": "rates-on-date-2018-reduced",
+      "fn": "rates.on_date",
+      "country": "NL",
+      "date": "2018-01-01T00:00:00+00:00",
+      "level": "reduced"
+    },
+    {
+      "id": "rates-on-date-2019-boundary-standard",
+      "fn": "rates.on_date",
+      "country": "NL",
+      "date": "2019-01-01T00:00:00+00:00",
+      "level": "standard"
+    },
+    {
+      "id": "rates-on-date-2019-boundary-reduced",
+      "fn": "rates.on_date",
+      "country": "NL",
+      "date": "2019-01-01T00:00:00+00:00",
+      "level": "reduced"
+    },
+    {
+      "id": "rates-on-date-2025-super-reduced",
+      "fn": "rates.on_date",
+      "country": "ES",
+      "date": "2025-06-15T00:00:00+00:00",
+      "level": "super_reduced"
+    },
+    {
+      "id": "rates-on-date-2025-parking",
+      "fn": "rates.on_date",
+      "country": "BE",
+      "date": "2025-06-15T00:00:00+00:00",
+      "level": "parking"
+    },
+    {
+      "id": "rates-on-date-unsorted-periods",
+      "fn": "rates.unsorted_periods",
+      "country": "NL",
+      "dates": ["2011-01-01T00:00:00+00:00", "2016-01-01T00:00:00+00:00", "2021-01-01T00:00:00+00:00"]
+    },
+    {
+      "id": "rates-on-date-invalid-country",
+      "fn": "rates.on_date",
+      "country": "FOO",
+      "date": "2025-01-01T00:00:00+00:00",
+      "level": "standard"
+    },
+    {
+      "id": "rates-on-date-before-earliest",
+      "fn": "rates.on_date",
+      "country": "NL",
+      "date": "1990-01-01T00:00:00+00:00",
+      "level": "standard"
+    },
+    {
+      "id": "rates-on-date-invalid-level",
+      "fn": "rates.on_date",
+      "country": "NL",
+      "date": "2025-01-01T00:00:00+00:00",
+      "level": "nonexistent"
+    },
+    { "id": "rates-cache-roundtrip", "fn": "rates.cache_roundtrip" },
+    { "id": "rates-cache-unreadable-garbage", "fn": "rates.cache_unreadable", "contents": "foobar" },
+    { "id": "rates-cache-unreadable-empty", "fn": "rates.cache_unreadable", "contents": "" },
+    { "id": "rates-cache-unreadable-bad-structure", "fn": "rates.cache_unreadable", "contents": "{\"NL\":\"foo\"}" },
+    { "id": "rates-cache-unreadable-bad-date", "fn": "rates.cache_unreadable", "contents": "{\"NL\":[{\"effective_from\":\"not a date\",\"rates\":{\"standard\":21.0}}]}" },
+    { "id": "rates-cache-stale-fallback", "fn": "rates.cache_stale_fallback" },
+    { "id": "rates-cache-missing-client-error", "fn": "rates.cache_missing_client_error" },
+    {
+      "id": "rates-client-parse-valid",
+      "fn": "rates.client_parse",
+      "body": "{\"items\":{\"NL\":[{\"effective_from\":\"2019-01-01\",\"rates\":{\"standard\":21.0,\"reduced\":9.0}}]}}"
+    },
+    { "id": "rates-client-parse-empty", "fn": "rates.client_parse", "body": "" },
+    { "id": "rates-client-parse-invalid-json", "fn": "rates.client_parse", "body": "not json" },
+    { "id": "rates-client-parse-json-null", "fn": "rates.client_parse", "body": "null" },
+    { "id": "rates-client-parse-missing-items", "fn": "rates.client_parse", "body": "{\"foo\":\"bar\"}" },
+    { "id": "rates-client-parse-items-not-object", "fn": "rates.client_parse", "body": "{\"items\":\"oops\"}" },
+    { "id": "rates-client-parse-period-missing-fields", "fn": "rates.client_parse", "body": "{\"items\":{\"NL\":[{\"foo\":\"bar\"}]}}" },
+    { "id": "rates-client-parse-periods-not-array", "fn": "rates.client_parse", "body": "{\"items\":{\"NL\":\"oops\"}}" }
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "group": "geolocation",
+  "cases": [
+    { "id": "geolocator-default-construct", "fn": "geolocation.construct", "service": null },
+    { "id": "geolocator-ip2c-construct", "fn": "geolocation.construct", "service": "ip2c.org" },
+    { "id": "geolocator-ip2country-construct", "fn": "geolocation.construct", "service": "ip2country.info" },
+    { "id": "geolocator-invalid-service", "fn": "geolocation.construct", "service": "unknown.example" },
+    { "id": "geolocator-empty-ip-ip2c", "fn": "geolocation.empty_ip", "service": "ip2c.org" },
+    { "id": "geolocator-empty-ip-ip2country", "fn": "geolocation.empty_ip", "service": "ip2country.info" }
+  ]
+}

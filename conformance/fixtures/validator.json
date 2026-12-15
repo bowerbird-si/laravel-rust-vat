@@ -1,0 +1,636 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "ibericode/vat": "2.2.2"
+        }
+    },
+    "group": "validator",
+    "cases": [
+        {
+            "id": "vat-format-valid-at",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-be-0",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-be-1",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-bg-9",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-bg-10",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-cy",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-cz-8",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-cz-9",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-cz-10",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-de",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-dk-compact",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-dk-spaced",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-ee",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-el",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-es-l7l",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-es-8l",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-es-l8",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-eu",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-fi",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-fr-digits",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-fr-alpha-digit",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-fr-alpha-alpha",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-fr-digit-alpha",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-hr",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-hu",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-ie-7l",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-ie-7ll",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-ie-old",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-it",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lt-9",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lt-12",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lu",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lv",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-mt",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-nl",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-pl",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-pt",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-ro-2",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-ro-10",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-se",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-si",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-sk",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-xi-9",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-xi-9-spaced",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-xi-12",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-xi-12-spaced",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-xi-5",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lowercase-nl",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lowercase-at",
+            "out": true
+        },
+        {
+            "id": "vat-format-valid-lowercase-es",
+            "out": true
+        },
+        {
+            "id": "vat-format-invalid-empty",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-at-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-be-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-be-prefix2",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-bg-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-cy-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-cz-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-de-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-dk-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-ee-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-el-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-es-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-eu-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-fi-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-fr-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-hr-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-hu-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-ie-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-ie-old-2l",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-ie-8l",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-ie-digits-only",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-it-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-lt-10",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-lu-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-lv-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-mt-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-nl-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-nl-letter",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-pl-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-pt-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-ro-1",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-se-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-si-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-sk-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-xi-short",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-gr-iso-prefix",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-gb-prefix",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-unknown-prefix",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-prefix-junk",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-suffix-junk",
+            "out": false
+        },
+        {
+            "id": "vat-format-invalid-leading-space",
+            "out": false
+        },
+        {
+            "id": "vat-format-trailing-newline-php",
+            "out": true
+        },
+        {
+            "id": "vat-existence-valid",
+            "out": {
+                "ok": true,
+                "value": true,
+                "vies_called": true,
+                "seen_country": "NL",
+                "seen_number": "000000000B00"
+            }
+        },
+        {
+            "id": "vat-existence-lowercase-uppercased",
+            "out": {
+                "ok": true,
+                "value": true,
+                "vies_called": true,
+                "seen_country": "NL",
+                "seen_number": "000000000B00"
+            }
+        },
+        {
+            "id": "vat-existence-invalid-at-vies",
+            "out": {
+                "ok": true,
+                "value": false,
+                "vies_called": true,
+                "seen_country": "NL",
+                "seen_number": "000000000B00"
+            }
+        },
+        {
+            "id": "vat-existence-gr-short-circuits",
+            "out": {
+                "ok": true,
+                "value": false,
+                "vies_called": false,
+                "seen_country": null,
+                "seen_number": null
+            }
+        },
+        {
+            "id": "vat-existence-vies-unavailable",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Vies\\ViesServiceUnavailableException",
+                "is_unavailable": true,
+                "message": "MS_UNAVAILABLE",
+                "vies_called": true,
+                "seen_country": "DE",
+                "seen_number": "000000000"
+            }
+        },
+        {
+            "id": "vat-existence-vies-fault",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Vies\\ViesException",
+                "is_unavailable": false,
+                "message": "INVALID_INPUT",
+                "vies_called": true,
+                "seen_country": "DE",
+                "seen_number": "000000000"
+            }
+        },
+        {
+            "id": "country-code-valid-nl",
+            "out": true
+        },
+        {
+            "id": "country-code-valid-de",
+            "out": true
+        },
+        {
+            "id": "country-code-valid-us",
+            "out": true
+        },
+        {
+            "id": "country-code-valid-gb",
+            "out": true
+        },
+        {
+            "id": "country-code-valid-xi",
+            "out": true
+        },
+        {
+            "id": "country-code-invalid-foo",
+            "out": false
+        },
+        {
+            "id": "country-code-invalid-lowercase",
+            "out": false
+        },
+        {
+            "id": "country-code-invalid-el",
+            "out": false
+        },
+        {
+            "id": "country-code-invalid-zero",
+            "out": false
+        },
+        {
+            "id": "country-code-invalid-empty",
+            "out": false
+        },
+        {
+            "id": "ip-valid-testnet1",
+            "out": true
+        },
+        {
+            "id": "ip-valid-testnet2",
+            "out": true
+        },
+        {
+            "id": "ip-valid-testnet3",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv6-doc",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv4-1-0-0-0",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv4-100-64-0-1",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv4-172-15-255-255",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv4-172-32-0-0",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv4-224-0-0-1",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv6-0-2",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv6-fec0",
+            "out": true
+        },
+        {
+            "id": "ip-valid-ipv6-ff02",
+            "out": true
+        },
+        {
+            "id": "ip-invalid-empty",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-malformed",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-hostname",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-leading-zero",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-whitespace",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-trailing-nl",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-zero-net",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-zero-net-end",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-priv-10",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-loopback",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-link-local",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-priv-172-16",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-priv-172-31",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-priv-192-168",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-reserved-240",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-broadcast",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-unspec",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-loopback",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-ula-fc",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-ula-fd",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-link-local",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-zone",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-mapped-priv",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-mapped-pub",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-mapped-hex",
+            "out": false
+        },
+        {
+            "id": "ip-invalid-ipv6-compat-dotted",
+            "out": false
+        }
+    ]
+}

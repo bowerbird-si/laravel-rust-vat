@@ -1,0 +1,93 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "ibericode/vat": "2.2.2"
+        }
+    },
+    "group": "vies",
+    "cases": [
+        {
+            "id": "vies-transient-ms-unavailable",
+            "out": true
+        },
+        {
+            "id": "vies-transient-service-unavailable",
+            "out": true
+        },
+        {
+            "id": "vies-transient-timeout",
+            "out": true
+        },
+        {
+            "id": "vies-transient-ms-max-concurrent",
+            "out": true
+        },
+        {
+            "id": "vies-transient-global-max-concurrent",
+            "out": true
+        },
+        {
+            "id": "vies-transient-ip-blocked",
+            "out": true
+        },
+        {
+            "id": "vies-transient-wrapped",
+            "out": true
+        },
+        {
+            "id": "vies-transient-lowercase",
+            "out": true
+        },
+        {
+            "id": "vies-definitive-invalid-input",
+            "out": false
+        },
+        {
+            "id": "vies-definitive-invalid-requester",
+            "out": false
+        },
+        {
+            "id": "vies-definitive-empty",
+            "out": false
+        },
+        {
+            "id": "vies-definitive-unrelated",
+            "out": false
+        },
+        {
+            "id": "vies-check-vat-valid",
+            "out": {
+                "ok": true,
+                "value": true
+            }
+        },
+        {
+            "id": "vies-check-vat-invalid",
+            "out": {
+                "ok": true,
+                "value": false
+            }
+        },
+        {
+            "id": "vies-check-vat-missing-valid",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Vies\\ViesException",
+                "message": "VIES response is missing the \"valid\" field."
+            }
+        },
+        {
+            "id": "vies-get-info-synthetic",
+            "out": {
+                "countryCode": "NL",
+                "vatNumber": "000000000B00",
+                "requestDate": "2026-01-15+01:00",
+                "valid": true,
+                "name": "EXAMPLE SYNTHETIC TRADING BV",
+                "address": "1 EXAMPLE STREET\n1000 EXAMPLE CITY"
+            }
+        }
+    ]
+}

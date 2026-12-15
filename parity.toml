@@ -23,19 +23,175 @@ command = "conformance/generate.sh"
 outputs = ["conformance/fixtures"]
 
 [fixtures]
-count = 0
+count = 234
 source = "self"
 
 [parity]
 level = "partial"
 verified = 2026-12-15
 
-# One row per upstream ability, all `planned` at first. Mark at least one row core = true.
-# A covered ability names specific tests or cases, for example:
-# tests = ["tests/limit.rs::multibyte_ellipsis", "conformance/cases/str.json#limit-multibyte"]
-# See the php-parity skill.
+# --- Countries ---
+
 [[ability]]
-id = "example"
-upstream = "Replace with the first ability of ibericode/vat"
+id = "countries.list"
+upstream = "Countries (Iterator over all 250 ISO-3166-1-alpha2 country codes plus XI)"
 status = "planned"
 core = true
+
+[[ability]]
+id = "countries.has_code"
+upstream = "Countries::hasCountryCode(string $code)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "countries.get_name"
+upstream = "Countries::offsetGet(string $code)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "countries.eu_codes"
+upstream = "Countries::getCountryCodesInEU()"
+status = "planned"
+core = true
+
+[[ability]]
+id = "countries.is_eu"
+upstream = "Countries::isCountryCodeInEU(string $code)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "countries.immutable"
+upstream = "Countries::offsetSet() and Countries::offsetUnset() throw Exception"
+status = "planned"
+core = false
+
+# --- Validator ---
+
+[[ability]]
+id = "validator.vat_format"
+upstream = "Validator::validateVatNumberFormat(string $vatNumber)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.vat_format_trailing_newline"
+upstream = "Validator::validateVatNumberFormat() trailing newline matching"
+status = "planned"
+core = false
+
+[[ability]]
+id = "validator.vat_existence"
+upstream = "Validator::validateVatNumber(string $vatNumber)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.country_code"
+upstream = "Validator::validateCountryCode(string $countryCode)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "validator.ip_address"
+upstream = "Validator::validateIpAddress(string $ipAddress)"
+status = "planned"
+core = true
+
+# --- VIES ---
+
+[[ability]]
+id = "vies.check_vat"
+upstream = "Vies\\Client::checkVat(string $countryCode, string $vatNumber)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "vies.get_info"
+upstream = "Vies\\Client::getInfo(string $countryCode, string $vatNumber)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "vies.transient_faults"
+upstream = "Vies\\ViesServiceUnavailableException::isTransientFault(string $faultString)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "vies.timeout"
+upstream = "Vies\\Client::__construct(int $timeout = 10)"
+status = "planned"
+core = false
+
+# --- Rates ---
+
+[[ability]]
+id = "rates.rate_standard_const"
+upstream = "Rates::RATE_STANDARD"
+status = "planned"
+core = true
+
+[[ability]]
+id = "rates.for_country"
+upstream = "Rates::getRateForCountry(string $countryCode, string $level = 'standard')"
+status = "planned"
+core = true
+
+[[ability]]
+id = "rates.for_country_on_date"
+upstream = "Rates::getRateForCountryOnDate(string $countryCode, DateTimeInterface $datetime, string $level = 'standard')"
+status = "planned"
+core = true
+
+[[ability]]
+id = "rates.file_cache"
+upstream = "Rates JSON file cache (storagePath, refreshInterval = 43200, atomic write, corrupt-cache recovery)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "rates.stale_fallback"
+upstream = "Rates falls back to stale cache when remote Client throws ClientException"
+status = "planned"
+core = true
+
+[[ability]]
+id = "rates.client_parse"
+upstream = "Clients\\IbericodeVatRatesClient::fetch() and JSON response parsing"
+status = "planned"
+core = true
+
+[[ability]]
+id = "rates.period"
+upstream = "Period (effective_from, getRate, getRates)"
+status = "planned"
+core = false
+
+# --- Geolocation ---
+
+[[ability]]
+id = "geolocation.geolocator"
+upstream = "Geolocator::__construct(string $service = 'ip2c.org') and locateIpAddress(string $ipAddress)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "geolocation.ip2c"
+upstream = "Geolocation\\IP2C::locateIpAddress(string $ipAddress)"
+status = "planned"
+core = true
+
+[[ability]]
+id = "geolocation.ip2country"
+upstream = "Geolocation\\IP2Country::locateIpAddress(string $ipAddress)"
+status = "planned"
+core = false
+
+[[ability]]
+id = "geolocation.ip_validation"
+upstream = "Geolocation clients reject non-IP strings before constructing outbound HTTP URLs"
+status = "planned"
+core = false

@@ -1,0 +1,222 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "ibericode/vat": "2.2.2"
+        }
+    },
+    "group": "rates",
+    "cases": [
+        {
+            "id": "rates-constant-standard",
+            "out": "standard"
+        },
+        {
+            "id": "rates-on-date-2011-standard",
+            "out": {
+                "ok": true,
+                "value": 19
+            }
+        },
+        {
+            "id": "rates-on-date-2018-reduced",
+            "out": {
+                "ok": true,
+                "value": 6
+            }
+        },
+        {
+            "id": "rates-on-date-2019-boundary-standard",
+            "out": {
+                "ok": true,
+                "value": 21
+            }
+        },
+        {
+            "id": "rates-on-date-2019-boundary-reduced",
+            "out": {
+                "ok": true,
+                "value": 9
+            }
+        },
+        {
+            "id": "rates-on-date-2025-super-reduced",
+            "out": {
+                "ok": true,
+                "value": 4
+            }
+        },
+        {
+            "id": "rates-on-date-2025-parking",
+            "out": {
+                "ok": true,
+                "value": 12
+            }
+        },
+        {
+            "id": "rates-on-date-unsorted-periods",
+            "out": [
+                19,
+                20.5,
+                21
+            ]
+        },
+        {
+            "id": "rates-on-date-invalid-country",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Exception",
+                "message": "Invalid country code FOO"
+            }
+        },
+        {
+            "id": "rates-on-date-before-earliest",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Exception",
+                "message": "Unable to find a rate for country NL on 1990-01-01T00:00:00+00:00."
+            }
+        },
+        {
+            "id": "rates-on-date-invalid-level",
+            "out": {
+                "ok": false,
+                "error_class": "InvalidArgumentException",
+                "message": "Invalid rate level: nonexistent"
+            }
+        },
+        {
+            "id": "rates-cache-roundtrip",
+            "out": {
+                "first_standard": 21,
+                "second_reduced": 9,
+                "first_fetch_calls": 1,
+                "second_fetch_calls": 0,
+                "leftover_tmp_count": 0,
+                "cached_has_nl": true
+            }
+        },
+        {
+            "id": "rates-cache-unreadable-garbage",
+            "out": {
+                "rate": 21,
+                "fetch_calls": 1,
+                "rewritten_is_valid_json": true
+            }
+        },
+        {
+            "id": "rates-cache-unreadable-empty",
+            "out": {
+                "rate": 21,
+                "fetch_calls": 1,
+                "rewritten_is_valid_json": true
+            }
+        },
+        {
+            "id": "rates-cache-unreadable-bad-structure",
+            "out": {
+                "rate": 21,
+                "fetch_calls": 1,
+                "rewritten_is_valid_json": true
+            }
+        },
+        {
+            "id": "rates-cache-unreadable-bad-date",
+            "out": {
+                "rate": 21,
+                "fetch_calls": 1,
+                "rewritten_is_valid_json": true
+            }
+        },
+        {
+            "id": "rates-cache-stale-fallback",
+            "out": {
+                "ok": true,
+                "value": 21,
+                "remote_attempts": 1
+            }
+        },
+        {
+            "id": "rates-cache-missing-client-error",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Service is down"
+            }
+        },
+        {
+            "id": "rates-client-parse-valid",
+            "out": {
+                "ok": true,
+                "data": {
+                    "NL": [
+                        {
+                            "effective_from": "2019-01-01T00:00:00+00:00",
+                            "rates": {
+                                "standard": 21,
+                                "reduced": 9
+                            }
+                        }
+                    ]
+                }
+            }
+        },
+        {
+            "id": "rates-client-parse-empty",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed response from VAT rates service."
+            }
+        },
+        {
+            "id": "rates-client-parse-invalid-json",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed response from VAT rates service."
+            }
+        },
+        {
+            "id": "rates-client-parse-json-null",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed response from VAT rates service."
+            }
+        },
+        {
+            "id": "rates-client-parse-missing-items",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed response from VAT rates service."
+            }
+        },
+        {
+            "id": "rates-client-parse-items-not-object",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed response from VAT rates service."
+            }
+        },
+        {
+            "id": "rates-client-parse-period-missing-fields",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed period entry for country NL."
+            }
+        },
+        {
+            "id": "rates-client-parse-periods-not-array",
+            "out": {
+                "ok": false,
+                "error_class": "Ibericode\\Vat\\Clients\\ClientException",
+                "message": "Malformed periods for country NL."
+            }
+        }
+    ]
+}

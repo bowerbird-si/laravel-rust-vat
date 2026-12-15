@@ -1,0 +1,34 @@
+{
+  "group": "vies",
+  "cases": [
+    { "id": "vies-transient-ms-unavailable", "fn": "vies.is_transient", "fault": "MS_UNAVAILABLE" },
+    { "id": "vies-transient-service-unavailable", "fn": "vies.is_transient", "fault": "SERVICE_UNAVAILABLE" },
+    { "id": "vies-transient-timeout", "fn": "vies.is_transient", "fault": "TIMEOUT" },
+    { "id": "vies-transient-ms-max-concurrent", "fn": "vies.is_transient", "fault": "MS_MAX_CONCURRENT_REQ" },
+    { "id": "vies-transient-global-max-concurrent", "fn": "vies.is_transient", "fault": "GLOBAL_MAX_CONCURRENT_REQ" },
+    { "id": "vies-transient-ip-blocked", "fn": "vies.is_transient", "fault": "IP_BLOCKED" },
+    { "id": "vies-transient-wrapped", "fn": "vies.is_transient", "fault": "{ MS_UNAVAILABLE } [Server]" },
+    { "id": "vies-transient-lowercase", "fn": "vies.is_transient", "fault": "ms_unavailable" },
+    { "id": "vies-definitive-invalid-input", "fn": "vies.is_transient", "fault": "INVALID_INPUT" },
+    { "id": "vies-definitive-invalid-requester", "fn": "vies.is_transient", "fault": "INVALID_REQUESTER_INFO" },
+    { "id": "vies-definitive-empty", "fn": "vies.is_transient", "fault": "" },
+    { "id": "vies-definitive-unrelated", "fn": "vies.is_transient", "fault": "random unrelated message" },
+    { "id": "vies-check-vat-valid", "fn": "vies.check_vat", "country": "NL", "number": "000000000B00", "response": { "valid": true } },
+    { "id": "vies-check-vat-invalid", "fn": "vies.check_vat", "country": "NL", "number": "000000000B00", "response": { "valid": false } },
+    { "id": "vies-check-vat-missing-valid", "fn": "vies.check_vat", "country": "NL", "number": "000000000B00", "response": {} },
+    {
+      "id": "vies-get-info-synthetic",
+      "fn": "vies.get_info",
+      "country": "NL",
+      "number": "000000000B00",
+      "response": {
+        "countryCode": "NL",
+        "vatNumber": "000000000B00",
+        "requestDate": "2026-01-15+01:00",
+        "valid": true,
+        "name": "EXAMPLE SYNTHETIC TRADING BV",
+        "address": "1 EXAMPLE STREET\n1000 EXAMPLE CITY"
+      }
+    }
+  ]
+}

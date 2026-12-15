@@ -1,0 +1,46 @@
+{
+    "generated_by": {
+        "generator": "conformance/php/generate.php",
+        "php": "8.5.12",
+        "packages": {
+            "ibericode/vat": "2.2.2"
+        }
+    },
+    "group": "geolocation",
+    "cases": [
+        {
+            "id": "geolocator-default-construct",
+            "out": {
+                "ok": true
+            }
+        },
+        {
+            "id": "geolocator-ip2c-construct",
+            "out": {
+                "ok": true
+            }
+        },
+        {
+            "id": "geolocator-ip2country-construct",
+            "out": {
+                "ok": true
+            }
+        },
+        {
+            "id": "geolocator-invalid-service",
+            "out": {
+                "ok": false,
+                "error_class": "InvalidArgumentException",
+                "message": "Invalid service unknown.example"
+            }
+        },
+        {
+            "id": "geolocator-empty-ip-ip2c",
+            "out": ""
+        },
+        {
+            "id": "geolocator-empty-ip-ip2country",
+            "out": ""
+        }
+    ]
+}
