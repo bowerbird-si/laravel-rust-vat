@@ -1,7 +1,7 @@
 {
     "generated_by": {
         "generator": "conformance/php/generate.php",
-        "php": "8.5.12",
+        "php": "8.4.27",
         "packages": {
             "ibericode/vat": "2.2.2"
         }
