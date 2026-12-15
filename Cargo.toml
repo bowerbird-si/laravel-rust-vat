@@ -14,6 +14,7 @@ authors = ["Bowerbird SI"]
 
 [workspace.dependencies]
 jiff = { version = "1", features = ["serde"] }
+laravel-rust = { version = "0.3", default-features = false }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 # 1.0.157 is the first version without RUSTSEC-2026-0649 and RUSTSEC-2026-0650.

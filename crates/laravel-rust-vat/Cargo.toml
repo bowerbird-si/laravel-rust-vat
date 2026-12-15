@@ -3,8 +3,8 @@ name = "laravel-rust-vat"
 description = "Rust port of ibericode/vat: EU VAT number validation, VIES verification, EU VAT rates, country helpers, and IP geolocation. Community package, not affiliated with Laravel."
 documentation = "https://docs.rs/laravel-rust-vat"
 readme = "README.md"
-keywords = ["laravel", "vat", "ibericode"]
-categories = ["web-programming"]
+keywords = ["laravel", "vat", "vies", "ibericode", "eu-vat"]
+categories = ["web-programming", "internationalization"]
 include = ["src/**", "examples/**", "README.md", "LICENSE", "NOTICE", "Cargo.toml"]
 version.workspace = true
 edition.workspace = true
@@ -15,6 +15,17 @@ homepage.workspace = true
 authors.workspace = true
 
 [dependencies]
+jiff.workspace = true
+laravel-rust.workspace = true
+laravel-rust-vat-core = { version = "0.1.0", path = "../laravel-rust-vat-core" }
+serde.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3"
+tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]
 workspace = true

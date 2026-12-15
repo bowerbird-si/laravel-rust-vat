@@ -1,0 +1,84 @@
+tagline = "Rust port of ibericode/vat: EU VAT number validation, VIES verification, cached VAT rates, and country helpers."
+lead = "Validates EU VAT syntax across all 29 member-state formats, verifies registration against the European Commission VIES SOAP service with fail-closed error handling and XXE-safe XML parsing, caches EU VAT rates by date in Laravel's cache or on disk with stale fallback, and includes ISO country, reverse-charge, and IP geolocation helpers. Verified against 234 PHP-generated fixtures."
+install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-vat laravel-rust-vat"
+
+[[feature]]
+title = "29 EU VAT syntax matchers"
+text = "Linear-time ASCII matchers covering all 29 EU and VIES prefixes (including EL and XI) with strict rejection of trailing newlines and control characters."
+
+[[feature]]
+title = "Fail-closed VIES SOAP client"
+text = "Posts static SOAP 1.1 envelopes over HTTPS with bounded timeouts and response sizes, rejects DTD/XXE XML, and distinguishes transient outages from definitive faults."
+
+[[feature]]
+title = "Historical EU VAT rates and caching"
+text = "Resolves standard, reduced, super-reduced, and parking rates by date with atomic JSON file caching, Laravel cache integration, and stale-cache fallback."
+
+[[feature]]
+title = "Laravel validation rule and fake"
+text = "Attach VatRule to request validation for format or live VIES checks, and test every outcome deterministically with testing::fake() under APP_ENV=testing."
+
+[[feature]]
+title = "Countries, reverse charge, and IP"
+text = "Ships the 250-entry ISO-3166-1-alpha2 table, 34 EU VAT territory codes, EU B2B reverse-charge helper, public IP validation, and ip2c.org geolocation."
+
+[[feature]]
+title = "Verified against 234 PHP fixtures"
+text = "Matches ibericode/vat 2.2.2 across 234 PHP 8.4.27 conformance fixtures, backed by four libFuzzer targets and a synthetic-data scan test."
+
+[[example]]
+title = "Validate VAT format and reverse charge"
+text = "Check EU VAT syntax locally, test EU membership, and evaluate B2B reverse-charge eligibility."
+lang = "rust"
+code = """
+use laravel_rust_vat::{Countries, is_eu_reverse_charge, validate_vat_number_format};
+
+assert!(validate_vat_number_format("NL000000000B00"));
+assert!(!validate_vat_number_format("GR000000000")); // Greece uses EL for VAT
+
+let countries = Countries::new();
+assert!(countries.is_country_code_in_eu("NL"));
+assert!(is_eu_reverse_charge("NL", "DE", true));
+"""
+
+[[example]]
+title = "Validate a checkout field with VatRule"
+text = "Restrict accepted prefixes and verify existence through VIES, failing closed on outages."
+lang = "rust"
+code = """
+use laravel::validation::{Rule, Rules};
+use laravel_rust_vat::VatRule;
+
+let rules = Rules::new().field(
+    "vat_number",
+    [
+        Rule::required(),
+        VatRule::new()
+            .countries(["NL", "BE", "DE"])
+            .check_existence()
+            .abort_on_vies_error()
+            .into(),
+    ],
+);
+"""
+
+[[example]]
+title = "Look up historical EU VAT rates"
+text = "Query standard or reduced rates on any date with Laravel cache or atomic file storage."
+lang = "rust"
+code = """
+use std::collections::BTreeMap;
+use jiff::civil::date;
+use laravel_rust_vat::{
+    Period, RATE_STANDARD, Rates, RatesTable, StaticRatesClient, date_to_utc_midnight,
+};
+
+async fn nl_rate(table: RatesTable) -> Result<f64, laravel_rust_vat::VatError> {
+    let rates = Rates::builder()
+        .client(StaticRatesClient::with_table(table))
+        .build();
+    rates
+        .get_rate_for_country_on_date("NL", date_to_utc_midnight(date(2025, 1, 1))?, RATE_STANDARD)
+        .await
+}
+"""
