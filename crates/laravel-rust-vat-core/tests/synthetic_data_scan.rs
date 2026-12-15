@@ -1,13 +1,16 @@
 //! Synthetic test data invariant scan.
 //!
 //! Ensures every valid-format VAT number anywhere in the repository (conformance cases/fixtures,
-//! Rust source, tests, docs, README, and fuzz corpora) is provably unassignable to a real company.
+//! Rust source, tests, docs, README, and fuzz corpora) — including spaced DK/XI forms and split
+//! `(country, number)` / `(countryCode, vatNumber)` pairs in JSON and XML — is provably
+//! unassignable to a real company.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use laravel_rust_vat_core::validate_vat_number_format;
+use serde_json::Value;
 
 /// Documented allowlist of provably unassignable valid-format VAT numbers:
 /// - All-zero numeric bodies (cannot be issued by any EU member state tax authority)
@@ -72,10 +75,9 @@ fn repo_root() -> PathBuf {
 }
 
 fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return;
-    };
-    for entry in entries.flatten() {
+    let entries = fs::read_dir(dir).expect("read directory");
+    for entry in entries {
+        let entry = entry.expect("dir entry");
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
@@ -93,9 +95,19 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
+fn is_text_file(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("");
+    matches!(
+        ext,
+        "" | "rs" | "toml" | "md" | "json" | "php" | "sh" | "yml" | "yaml" | "txt" | "xml"
+    )
+}
+
 fn extract_vat_candidates(text: &str) -> Vec<String> {
     let mut candidates = Vec::new();
-    for token in text.split(|c: char| !(c.is_ascii_alphanumeric())) {
+
+    // 1. Contiguous alphanumeric tokens
+    for token in text.split(|c: char| !c.is_ascii_alphanumeric()) {
         if (4..=16).contains(&token.len()) && token.as_bytes()[..2].iter().all(u8::is_ascii_alphabetic) {
             let upper = token.to_ascii_uppercase();
             if validate_vat_number_format(&upper) {
@@ -103,7 +115,100 @@ fn extract_vat_candidates(text: &str) -> Vec<String> {
             }
         }
     }
+
+    // 2. Spaced DK (`DK\d{2} \d{2} \d{2} \d{2}`) and XI (`XI\d{3} \d{4} \d{2}( \d{3})?`) forms
+    let bytes = text.as_bytes();
+    for i in 0..bytes.len() {
+        if i + 2 > bytes.len() {
+            break;
+        }
+        let prefix_is_spaced_country = (bytes[i].eq_ignore_ascii_case(&b'D')
+            && bytes[i + 1].eq_ignore_ascii_case(&b'K'))
+            || (bytes[i].eq_ignore_ascii_case(&b'X') && bytes[i + 1].eq_ignore_ascii_case(&b'I'));
+        if !prefix_is_spaced_country {
+            continue;
+        }
+        if i > 0 && bytes[i - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        // Scan up to 17 bytes for longest ASCII alnum/space run
+        let mut end = i + 2;
+        while end < bytes.len() && end - i < 18 && (bytes[end].is_ascii_alphanumeric() || bytes[end] == b' ')
+        {
+            end += 1;
+        }
+        // Check trimmed prefixes of that run that contain a space
+        for cand_end in (i + 6..=end).rev() {
+            let slice = &text[i..cand_end];
+            if !slice.contains(' ') {
+                continue;
+            }
+            if cand_end < bytes.len() && bytes[cand_end].is_ascii_alphanumeric() {
+                continue;
+            }
+            let upper = slice.to_ascii_uppercase();
+            if validate_vat_number_format(&upper) {
+                candidates.push(upper);
+                break;
+            }
+        }
+    }
+
+    // 3. Split XML tags `<...countryCode>CC</...><...vatNumber>NUM</...>`
+    let lower = text.to_ascii_lowercase();
+    let mut search_from = 0;
+    while let Some(cc_pos) = lower[search_from..].find("countrycode>") {
+        let cc_start = search_from + cc_pos + "countrycode>".len();
+        if let Some(cc_end_rel) = text[cc_start..].find('<') {
+            let cc = text[cc_start..cc_start + cc_end_rel].trim();
+            let after_cc = cc_start + cc_end_rel;
+            if let Some(num_pos) = lower[after_cc..].find("vatnumber>") {
+                let num_start = after_cc + num_pos + "vatnumber>".len();
+                if let Some(num_end_rel) = text[num_start..].find('<') {
+                    let num = text[num_start..num_start + num_end_rel].trim();
+                    let combined = format!("{}{}", cc.to_ascii_uppercase(), num.to_ascii_uppercase());
+                    if validate_vat_number_format(&combined) {
+                        candidates.push(combined);
+                    }
+                }
+            }
+            search_from = after_cc;
+        } else {
+            break;
+        }
+    }
+
     candidates
+}
+
+fn extract_json_vat_pairs(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::Object(map) => {
+            for (cc_key, num_key) in [
+                ("country", "number"),
+                ("countryCode", "vatNumber"),
+                ("seen_country", "seen_number"),
+            ] {
+                if let (Some(Value::String(cc)), Some(Value::String(num))) =
+                    (map.get(cc_key), map.get(num_key))
+                {
+                    let combined = format!("{}{}", cc.to_ascii_uppercase(), num.to_ascii_uppercase());
+                    if validate_vat_number_format(&combined) {
+                        out.push(combined);
+                    }
+                }
+            }
+            for child in map.values() {
+                extract_json_vat_pairs(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                extract_json_vat_pairs(item, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 #[test]
@@ -114,10 +219,19 @@ fn repository_contains_only_provably_unassignable_vat_numbers() {
 
     let mut violations = Vec::new();
     for path in files {
-        let Ok(content) = fs::read_to_string(&path) else {
+        if !is_text_file(&path) {
             continue;
-        };
-        for candidate in extract_vat_candidates(&content) {
+        }
+        let content = fs::read_to_string(&path)
+            .unwrap_or_else(|err| panic!("failed to read text file {}: {err}", path.display()));
+        let mut found = extract_vat_candidates(&content);
+        if path.extension().and_then(|e| e.to_str()) == Some("json")
+            && let Ok(parsed) = serde_json::from_str::<Value>(&content)
+        {
+            extract_json_vat_pairs(&parsed, &mut found);
+        }
+
+        for candidate in found {
             if !ALLOWED_SYNTHETIC_VATS.contains(&candidate.as_str()) {
                 let rel = path.strip_prefix(&root).unwrap_or(&path);
                 violations.push(format!("{}: {candidate}", rel.display()));

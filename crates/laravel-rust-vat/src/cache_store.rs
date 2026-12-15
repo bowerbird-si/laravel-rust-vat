@@ -4,27 +4,29 @@ use std::time::Duration;
 
 use jiff::Timestamp;
 use laravel::cache::{self, Repository};
-use laravel_rust_vat_core::{BoxFuture, CachedRates, RatesStore, RatesTable, VatError};
+use laravel_rust_vat_core::{
+    BoxFuture, CachedRates, DEFAULT_RATES_MAX_BYTES, RatesStore, RatesTable, VatError, validate_rates_table,
+};
 
 use crate::config::{DEFAULT_RATES_CACHE_KEY, DEFAULT_RATES_STALE_TTL};
 
 /// Stores EU VAT rates in a Laravel for Rust cache [`Repository`].
 ///
-/// Persists [`CachedRates`] (both the rate table and its `fetched_at` timestamp) under a single
-/// cache key with TTL `stale_ttl`. Keeping `stale_ttl` longer than `refresh_interval` preserves
-/// stale-cache fallback if the remote rates endpoint is temporarily unavailable.
+/// Persists [`CachedRates`] as a size-bounded JSON string under a single cache key with TTL
+/// `stale_ttl`. On read, rejects oversized payloads (`> max_bytes`), malformed JSON, and entries
+/// failing [`validate_rates_table`] (negative, `> 100`, or non-finite rates), treating them as
+/// cache misses.
 #[derive(Clone)]
 pub struct CacheRatesStore {
     target: CacheTarget,
     key: String,
     stale_ttl: Duration,
+    max_bytes: usize,
 }
 
 #[derive(Clone)]
 enum CacheTarget {
-    /// Uses a specific [`Repository`] instance directly (for standalone use or tests).
     Repository(Repository),
-    /// Resolves a named Laravel cache store (or the default store when `None`) from the active app.
     Named(Option<String>),
 }
 
@@ -33,6 +35,7 @@ impl std::fmt::Debug for CacheRatesStore {
         f.debug_struct("CacheRatesStore")
             .field("key", &self.key)
             .field("stale_ttl", &self.stale_ttl)
+            .field("max_bytes", &self.max_bytes)
             .finish_non_exhaustive()
     }
 }
@@ -45,6 +48,7 @@ impl CacheRatesStore {
             target: CacheTarget::Named(None),
             key: DEFAULT_RATES_CACHE_KEY.to_owned(),
             stale_ttl: DEFAULT_RATES_STALE_TTL,
+            max_bytes: DEFAULT_RATES_MAX_BYTES,
         }
     }
 
@@ -55,6 +59,7 @@ impl CacheRatesStore {
             target: CacheTarget::Named(store),
             key: key.into(),
             stale_ttl,
+            max_bytes: DEFAULT_RATES_MAX_BYTES,
         }
     }
 
@@ -65,7 +70,15 @@ impl CacheRatesStore {
             target: CacheTarget::Repository(repository),
             key: key.into(),
             stale_ttl,
+            max_bytes: DEFAULT_RATES_MAX_BYTES,
         }
+    }
+
+    /// Overrides the maximum accepted cached JSON payload size in bytes (default 2 MiB).
+    #[must_use]
+    pub const fn max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
     }
 
     /// Returns the configured cache key.
@@ -96,17 +109,45 @@ impl RatesStore for CacheRatesStore {
     fn load(&self) -> BoxFuture<'_, Result<Option<CachedRates>, VatError>> {
         Box::pin(async move {
             let repo = self.resolve_repository()?;
-            match repo.get::<CachedRates>(&self.key).await {
-                Ok(entry) => Ok(entry),
-                Err(err) => {
+            let raw: Option<String> = match repo.get::<String>(&self.key).await {
+                Ok(entry) => entry,
+                Err(_) => {
                     tracing::warn!(
                         key = %self.key,
-                        error = %err,
                         "vat: unreadable cached rates entry; treating as cache miss"
                     );
-                    Ok(None)
+                    return Ok(None);
                 }
+            };
+
+            let Some(payload) = raw else {
+                return Ok(None);
+            };
+            if payload.len() > self.max_bytes {
+                tracing::warn!(
+                    key = %self.key,
+                    limit = self.max_bytes,
+                    "vat: cached rates payload exceeded byte limit; treating as cache miss"
+                );
+                return Ok(None);
             }
+
+            let Ok(entry) = serde_json::from_str::<CachedRates>(&payload) else {
+                tracing::warn!(
+                    key = %self.key,
+                    "vat: corrupt cached rates JSON; treating as cache miss"
+                );
+                return Ok(None);
+            };
+            if validate_rates_table(&entry.table).is_err() {
+                tracing::warn!(
+                    key = %self.key,
+                    "vat: cached rates failed semantic validation; treating as cache miss"
+                );
+                return Ok(None);
+            }
+
+            Ok(Some(entry))
         })
     }
 
@@ -119,8 +160,17 @@ impl RatesStore for CacheRatesStore {
         let ttl = jiff::SignedDuration::try_from(self.stale_ttl)
             .unwrap_or_else(|_| jiff::SignedDuration::from_hours(24 * 7));
         Box::pin(async move {
+            validate_rates_table(&entry.table)?;
+            let payload = serde_json::to_string(&entry)
+                .map_err(|err| VatError::Cache(format!("failed to serialize rates cache: {err}")))?;
+            if payload.len() > self.max_bytes {
+                return Err(VatError::Cache(format!(
+                    "serialized rates cache exceeded maximum allowed size of {} bytes",
+                    self.max_bytes
+                )));
+            }
             let repo = self.resolve_repository()?;
-            repo.put(&self.key, &entry, ttl)
+            repo.put(&self.key, &payload, ttl)
                 .await
                 .map_err(|err| VatError::Cache(format!("failed to write rates cache: {err}")))
         })

@@ -1,1 +1,1 @@
-<soap:Envelope><soap:Body><checkVatResponse><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><valid>true</valid></checkVatResponse></soap:Body></soap:Envelope>
+<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>

@@ -4,7 +4,7 @@ Look up ISO-3166-1-alpha2 country names, test EU VAT territory membership, evalu
 
 ## Country table and EU membership
 
-`Countries` holds all 250 ISO-3166-1-alpha2 entries (plus `XI` for Northern Ireland) in exact PHP iteration order. All lookups are case-sensitive uppercase codes.
+`Countries` holds all 249 ISO-3166-1-alpha2 entries plus `XI` for Northern Ireland (250 entries total) in exact PHP iteration order. All lookups are case-sensitive uppercase codes.
 
 ```rust
 use laravel_rust_vat::Countries;
@@ -19,22 +19,24 @@ assert!(!countries.is_country_code_in_eu("GB"));
 assert!(!countries.has_country_code("EL")); // ISO code for Greece is GR
 ```
 
-`eu_country_codes()` returns the 34 EU VAT territory codes: the 27 EU member states plus `AX` (Åland Islands), `GF` (French Guiana), `GP` (Guadeloupe), `MQ` (Martinique), `RE` (Réunion), `XI` (Northern Ireland), and `YT` (Mayotte). `GB` is excluded post-Brexit.
+`eu_country_codes()` matches `ibericode/vat`'s 34-code list: the 27 EU member states plus `AX` (Åland Islands), `GF` (French Guiana), `GP` (Guadeloupe), `MQ` (Martinique), `RE` (Réunion), `XI` (Northern Ireland), and `YT` (Mayotte), with `GB` excluded post-Brexit. Note that under European Commission EU VAT Directive territorial scope rules, `AX` and the French outermost regions (`GF`, `GP`, `MQ`, `RE`, `YT`) are excluded from the EU VAT area, and `XI` is covered for trade in goods only under the Windsor Framework.
 
-## EU B2B reverse charge
+## Preliminary EU B2B reverse-charge check
 
-`is_eu_reverse_charge(seller_country, buyer_country, has_valid_buyer_vat)` implements the EU Directive 2006/112/EC cross-border B2B reverse-charge check:
+`is_eu_reverse_charge(seller_country, buyer_country, has_valid_buyer_vat)` is a preliminary helper — not a complete tax determination — that checks whether both codes are among the 27 EU VAT Directive member states, whether the countries differ, and whether the caller already confirmed a valid buyer VAT number belonging to the buyer:
 
 ```rust
-use laravel_rust_vat::is_eu_reverse_charge;
+use laravel_rust_vat::{is_eu_reverse_charge, vat_prefix_to_country_code};
 
 assert!(is_eu_reverse_charge("NL", "DE", true));
 assert!(!is_eu_reverse_charge("NL", "DE", false)); // buyer VAT not verified
 assert!(!is_eu_reverse_charge("NL", "NL", true));  // domestic supply
 assert!(!is_eu_reverse_charge("NL", "US", true));  // non-EU export
+assert!(!is_eu_reverse_charge("NL", "XI", true));  // XI is goods-only; handle explicitly
+assert_eq!(vat_prefix_to_country_code("EL"), "GR");
 ```
 
-Reverse charge applies only when both countries are in `Countries::eu_country_codes()`, they differ, and `has_valid_buyer_vat` is `true`.
+`is_eu_reverse_charge` excludes territories outside the EU VAT Directive (`AX`, `GF`, `GP`, `MQ`, `RE`, `YT`) and goods-only `XI`. Applications must still verify that the VIES-validated VAT number belongs to the buyer (including matching its VAT prefix to `buyer_country` via `vat_prefix_to_country_code`), apply place-of-supply rules for goods versus services, and handle special territories explicitly.
 
 ## IP geolocation
 

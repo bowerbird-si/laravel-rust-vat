@@ -34,7 +34,7 @@ verified = 2026-12-15
 
 [[ability]]
 id = "countries.list"
-upstream = "Countries (Iterator over all 250 ISO-3166-1-alpha2 country codes plus XI)"
+upstream = "Countries (Iterator over 249 ISO-3166-1-alpha2 country codes plus XI; 250 total)"
 status = "covered"
 core = true
 tests = [
@@ -171,7 +171,7 @@ core = true
 tests = [
   "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_vies",
   "conformance/cases/vies.json#vies-get-info-synthetic",
-  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::http_vies_client_handles_valid_faults_outages_and_bounds",
+  "crates/laravel-rust-vat-core/tests/vies_and_http.rs::http_vies_client_handles_valid_faults_outages_identity_and_bounds",
 ]
 
 [[ability]]
@@ -233,6 +233,7 @@ status = "covered"
 core = true
 tests = [
   "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates",
+  "crates/laravel-rust-vat-core/tests/conformance.rs::conformance_rates_default_12h_refresh_boundary",
   "conformance/cases/rates.json#rates-cache-roundtrip",
   "conformance/cases/rates.json#rates-cache-unreadable-garbage",
 ]
@@ -307,7 +308,7 @@ id = "geolocation.ip_validation"
 upstream = "Geolocation clients reject non-IP strings before constructing outbound HTTP URLs"
 status = "diverged"
 core = false
-reason = "Rust validates IP address syntax before issuing outbound geolocation HTTP requests to prevent path and query injection; PHP interpolates any non-empty string."
+reason = "Rust parses inputs as IpAddr before issuing outbound geolocation requests (PHP IP2Country interpolates raw input into the query string and IP2C URL-encodes arbitrary non-empty strings); Rust also rejects ZZ on IP2Country and non-1 status on IP2C."
 tests = [
   "crates/laravel-rust-vat-core/tests/vies_and_http.rs::geolocation_parsers_and_ip_validation",
 ]

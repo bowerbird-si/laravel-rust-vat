@@ -26,37 +26,24 @@ cargo add --git https://github.com/bowerbird-si/laravel-rust-vat laravel-rust-va
 Validate EU VAT syntax, check EU membership and B2B reverse charge, and query a rate table without touching the network:
 
 ```rust
-use std::collections::BTreeMap;
-
-use jiff::civil::date;
 use laravel_rust_vat::{
-    Countries, Period, RATE_STANDARD, Rates, RatesTable, StaticRatesClient, VatRule,
-    date_to_utc_midnight, is_eu_reverse_charge, validate_vat_number_format,
+    Countries, VatRule, is_eu_reverse_charge, parse_rates_response, parse_vat_number,
+    validate_vat_number_format, vat_prefix_to_country_code,
 };
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     assert!(validate_vat_number_format("NL000000000B00"));
     assert!(!validate_vat_number_format("GR000000000")); // Greece uses EL for VAT
 
+    let (prefix, _number) = parse_vat_number("de000000000").ok_or("invalid VAT format")?;
+    let buyer_country = vat_prefix_to_country_code(&prefix);
     let countries = Countries::new();
-    assert!(countries.is_country_code_in_eu("NL"));
-    assert!(is_eu_reverse_charge("NL", "DE", true));
+    assert!(countries.is_country_code_in_eu(buyer_country));
+    assert!(is_eu_reverse_charge("NL", buyer_country, true));
 
-    let mut table = RatesTable::new();
-    table.insert(
-        "NL".to_owned(),
-        vec![Period::from_date(
-            date(2019, 1, 1),
-            BTreeMap::from([("standard".to_owned(), 21.0), ("reduced".to_owned(), 9.0)]),
-        )?],
-    );
-    let rates = Rates::builder()
-        .client(StaticRatesClient::with_table(table))
-        .build();
-    let nl_standard = rates
-        .get_rate_for_country_on_date("NL", date_to_utc_midnight(date(2025, 1, 1))?, RATE_STANDARD)
-        .await?;
+    let payload = br#"{"items":{"NL":[{"effective_from":"2019-01-01","rates":{"standard":21.0,"reduced":9.0}}]}}"#;
+    let table = parse_rates_response(payload)?;
+    let nl_standard = table["NL"][0].rate("standard")?;
     assert_eq!(nl_standard, 21.0);
 
     let _rule = VatRule::new().countries(["NL", "DE"]);
@@ -72,12 +59,13 @@ In a Laravel for Rust 0.3 application, register `VatServiceProvider` once when c
 use laravel::Application;
 use laravel_rust_vat::VatServiceProvider;
 
-fn build_app() -> laravel::Result<Application> {
-    Application::configure()
+fn build_app() -> Result<Application, Box<dyn std::error::Error>> {
+    let app = Application::configure()
         .with_providers(|providers| {
             providers.add(VatServiceProvider::new());
         })
-        .try_create()
+        .try_create()?;
+    Ok(app)
 }
 ```
 

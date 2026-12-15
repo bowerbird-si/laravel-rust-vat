@@ -1,4 +1,4 @@
-//! Per-application testing fake for [`VatService`](crate::VatService) and [`VatRule`](crate::VatRule).
+//! Per-application testing fake for [`VatService`] and [`VatRule`](crate::VatRule).
 //!
 //! Can only be installed when `APP_ENV=testing`. Never contacts live VIES or remote rates endpoints.
 

@@ -1,14 +1,22 @@
 //! Unit and local loopback HTTP tests for VIES XML parsing, HTTP bounds, rates, geolocation,
-//! and EU B2B reverse-charge rules. Never contacts live external services.
+//! file-cache safety, stale-fallback recovery, and EU B2B reverse-charge rules.
+//! Never contacts live external services.
 #![allow(clippy::expect_used, clippy::unwrap_used)]
 
+use std::collections::BTreeMap;
+use std::str::FromStr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use jiff::Timestamp;
+use jiff::civil::date;
 use laravel_rust_vat_core::{
-    ClientError, GeolocatorClient, HttpIp2CountryClient, HttpIp2cClient, HttpRatesClient, HttpViesClient,
-    RatesClient, ViesClient, ViesError, build_check_vat_soap_envelope, is_eu_reverse_charge,
-    parse_check_vat_soap_response, parse_check_vat_soap_response_with_limit, parse_ip2c_response,
-    parse_ip2country_response,
+    ClientError, Clock, DEFAULT_VIES_TIMEOUT, FileRatesStore, GeolocatorClient, HttpIp2CountryClient,
+    HttpIp2cClient, HttpRatesClient, HttpViesClient, MemoryRatesStore, Period, RATE_STANDARD, Rates,
+    RatesClient, RatesStore, RatesTable, StaticRatesClient, ViesClient, ViesError,
+    build_check_vat_soap_envelope, date_to_utc_midnight, is_eu_reverse_charge, parse_check_vat_soap_response,
+    parse_check_vat_soap_response_with_limit, parse_ip2c_response, parse_ip2country_response,
+    vat_prefix_to_country_code,
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
@@ -34,7 +42,12 @@ fn vies_xml_rejects_doctype_and_xxe() {
 <!DOCTYPE foo [ <!ENTITY xxe SYSTEM "file:///etc/passwd"> ]>
 <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
   <soap:Body>
-    <checkVatResponse><valid>true</valid><name>&xxe;</name></checkVatResponse>
+    <ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types">
+      <ns2:countryCode>NL</ns2:countryCode>
+      <ns2:vatNumber>000000000B00</ns2:vatNumber>
+      <ns2:valid>true</ns2:valid>
+      <ns2:name>&xxe;</ns2:name>
+    </ns2:checkVatResponse>
   </soap:Body>
 </soap:Envelope>"#;
 
@@ -43,20 +56,65 @@ fn vies_xml_rejects_doctype_and_xxe() {
 }
 
 #[test]
+fn vies_xml_enforces_namespaces_and_strict_structure() {
+    // Missing SOAP namespace declaration
+    let undeclared = br#"<soap:Envelope><soap:Body><checkVatResponse><countryCode>NL</countryCode><vatNumber>000000000B00</vatNumber><valid>true</valid></checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(matches!(
+        parse_check_vat_soap_response(undeclared),
+        Err(ViesError::MalformedResponse(_))
+    ));
+
+    // Wrong SOAP namespace
+    let wrong_soap_ns = br#"<soap:Envelope xmlns:soap="https://evil.example/soap"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(matches!(
+        parse_check_vat_soap_response(wrong_soap_ns),
+        Err(ViesError::MalformedResponse(_))
+    ));
+
+    // Wrong VIES payload namespace
+    let wrong_vies_ns = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:other:ns"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(matches!(
+        parse_check_vat_soap_response(wrong_vies_ns),
+        Err(ViesError::MalformedResponse(_))
+    ));
+
+    // Unexpected child element inside <valid>
+    let split_valid = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>tr<x/>ue</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(matches!(
+        parse_check_vat_soap_response(split_valid),
+        Err(ViesError::MalformedResponse(_))
+    ));
+
+    // Duplicate Body elements
+    let dup_body = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body/><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(matches!(
+        parse_check_vat_soap_response(dup_body),
+        Err(ViesError::MalformedResponse(_))
+    ));
+
+    // Missing countryCode / vatNumber
+    let missing_id = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
+    assert!(matches!(
+        parse_check_vat_soap_response(missing_id),
+        Err(ViesError::MalformedResponse(_))
+    ));
+}
+
+#[test]
 fn vies_xml_rejects_missing_or_non_boolean_valid() {
-    let missing = br#"<soap:Envelope><soap:Body><checkVatResponse><countryCode>NL</countryCode></checkVatResponse></soap:Body></soap:Envelope>"#;
+    let missing = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
     assert!(matches!(
         parse_check_vat_soap_response(missing),
         Err(ViesError::MalformedResponse(_))
     ));
 
-    let numeric = br#"<soap:Envelope><soap:Body><checkVatResponse><valid>1</valid></checkVatResponse></soap:Body></soap:Envelope>"#;
+    let non_boolean = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>yes</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
     assert!(matches!(
-        parse_check_vat_soap_response(numeric),
+        parse_check_vat_soap_response(non_boolean),
         Err(ViesError::MalformedResponse(_))
     ));
 
-    let duplicate = br#"<soap:Envelope><soap:Body><checkVatResponse><valid>false</valid><valid>true</valid></checkVatResponse></soap:Body></soap:Envelope>"#;
+    let duplicate = br#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types"><ns2:countryCode>NL</ns2:countryCode><ns2:vatNumber>000000000B00</ns2:vatNumber><ns2:valid>false</ns2:valid><ns2:valid>true</ns2:valid></ns2:checkVatResponse></soap:Body></soap:Envelope>"#;
     assert!(matches!(
         parse_check_vat_soap_response(duplicate),
         Err(ViesError::MalformedResponse(_))
@@ -89,7 +147,8 @@ fn vies_xml_parses_entities_and_cdata_without_recursion() {
 
 #[test]
 fn vies_xml_rejects_excessive_nesting_and_size_limit() {
-    let mut deep = String::from("<soap:Envelope><soap:Body>");
+    let mut deep =
+        String::from("<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body>");
     for _ in 0..40 {
         deep.push_str("<a>");
     }
@@ -124,11 +183,16 @@ fn vies_soap_envelope_rejects_xml_injection_inputs() {
 
 #[test]
 fn vies_client_enforces_https_by_default_and_stores_timeout() {
-    let client = HttpViesClient::builder()
+    // Default timeout must match PHP's 10 seconds exactly.
+    let default_client = HttpViesClient::builder().build().expect("default https");
+    assert_eq!(default_client.timeout(), DEFAULT_VIES_TIMEOUT);
+    assert_eq!(default_client.timeout(), Duration::from_secs(10));
+
+    let custom_client = HttpViesClient::builder()
         .timeout(Duration::from_secs(7))
         .build()
-        .expect("default https");
-    assert_eq!(client.timeout(), Duration::from_secs(7));
+        .expect("custom https");
+    assert_eq!(custom_client.timeout(), Duration::from_secs(7));
 
     let err = HttpViesClient::builder()
         .endpoint("http://vies.example.test/checkVatService")
@@ -138,8 +202,8 @@ fn vies_client_enforces_https_by_default_and_stores_timeout() {
 }
 
 #[tokio::test]
-async fn http_vies_client_handles_valid_faults_outages_and_bounds() {
-    // 1. Valid 200 synthetic response
+async fn http_vies_client_handles_valid_faults_outages_identity_and_bounds() {
+    // 1. Valid 200 synthetic response matching requested identity
     let body = concat!(
         "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">",
         "<soap:Body><ns2:checkVatResponse xmlns:ns2=\"urn:ec.europa.eu:taxud:vies:services:checkVat:types\">",
@@ -152,7 +216,7 @@ async fn http_vies_client_handles_valid_faults_outages_and_bounds() {
         body.len(),
         body
     );
-    let (url, _h) = spawn_one_shot_http(resp).await;
+    let (url, _h) = spawn_one_shot_http(resp.clone()).await;
     let client = HttpViesClient::builder()
         .endpoint(url)
         .allow_insecure_http(true)
@@ -163,8 +227,21 @@ async fn http_vies_client_handles_valid_faults_outages_and_bounds() {
     assert!(info.valid);
     assert_eq!(info.name.as_deref(), Some("EXAMPLE SYNTHETIC GMBH"));
 
+    // 1b. Positive 200 reply for DE000000000 MUST be rejected when querying NL000000000B00!
+    let (url_mismatch, _hm) = spawn_one_shot_http(resp).await;
+    let client_mismatch = HttpViesClient::builder()
+        .endpoint(url_mismatch)
+        .allow_insecure_http(true)
+        .build()
+        .expect("build mismatch");
+    let err_mismatch = client_mismatch
+        .check_vat("NL", "000000000B00")
+        .await
+        .expect_err("mismatched trader identity must fail closed");
+    assert!(matches!(err_mismatch, ViesError::MalformedResponse(_)));
+
     // 2. HTTP 500 SOAP transient fault -> ServiceUnavailable (never valid!)
-    let fault_body = "<soap:Envelope><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>MS_UNAVAILABLE</faultstring></soap:Fault></soap:Body></soap:Envelope>";
+    let fault_body = "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>MS_UNAVAILABLE</faultstring></soap:Fault></soap:Body></soap:Envelope>";
     let fault_resp = format!(
         "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
         fault_body.len(),
@@ -254,6 +331,26 @@ async fn http_rates_client_fetches_and_enforces_bounds() {
     let table = client.fetch().await.expect("fetch");
     assert_eq!(table["NL"][0].rate("standard").expect("std"), 21.0);
 
+    // Terminal 3xx body MUST be rejected
+    let redir_resp = format!(
+        "HTTP/1.1 302 Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        body.len(),
+        body
+    );
+    let (url_r, _hr) = spawn_one_shot_http(redir_resp).await;
+    let client_r = HttpRatesClient::builder()
+        .url(format!("{url_r}/vat-rates.json"))
+        .allow_insecure_http(true)
+        .build()
+        .expect("build_r");
+    assert!(matches!(
+        client_r.fetch().await,
+        Err(ClientError::Http {
+            status: Some(302),
+            ..
+        })
+    ));
+
     // Oversized body rejected
     let big_resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -274,8 +371,114 @@ async fn http_rates_client_fetches_and_enforces_bounds() {
 }
 
 #[tokio::test]
+async fn rates_stale_fallback_recovers_and_enforces_stale_ttl() {
+    struct SharedClock(Arc<Mutex<Timestamp>>);
+    impl Clock for SharedClock {
+        fn now(&self) -> Timestamp {
+            *self.0.lock().expect("clock")
+        }
+    }
+
+    let mut table_v1 = RatesTable::new();
+    table_v1.insert(
+        "NL".to_owned(),
+        vec![
+            Period::from_date(date(2019, 1, 1), BTreeMap::from([("standard".to_owned(), 21.0)])).expect("p1"),
+        ],
+    );
+    let mut table_v2 = RatesTable::new();
+    table_v2.insert(
+        "NL".to_owned(),
+        vec![
+            Period::from_date(date(2019, 1, 1), BTreeMap::from([("standard".to_owned(), 22.0)])).expect("p2"),
+        ],
+    );
+
+    let t0 = Timestamp::from_str("2025-01-01T00:00:00Z").expect("t0");
+    let clock = Arc::new(Mutex::new(t0));
+    let store = MemoryRatesStore::new();
+    store.save(&table_v1, t0).await.expect("seed");
+
+    let client = StaticRatesClient::failing("outage");
+    let rates = Rates::builder()
+        .client(client.clone())
+        .store(store)
+        .clock(SharedClock(clock.clone()))
+        .refresh_interval(Duration::from_secs(3600))
+        .stale_ttl(Duration::from_secs(24 * 3600))
+        .build();
+
+    let query_dt = date_to_utc_midnight(date(2025, 1, 1)).expect("q");
+
+    // 2h later: cache expired, remote fails -> stale fallback serves 21.0
+    *clock.lock().expect("clock") = Timestamp::from_str("2025-01-01T02:00:00Z").expect("t2");
+    assert_eq!(
+        rates
+            .get_rate_for_country_on_date("NL", query_dt, RATE_STANDARD)
+            .await
+            .expect("stale"),
+        21.0
+    );
+    assert_eq!(client.call_count(), 1);
+
+    // 4h later: upstream recovers with 22.0 -> singleton MUST recover and NOT stay pinned at 21.0!
+    client.set_table(table_v2);
+    *clock.lock().expect("clock") = Timestamp::from_str("2025-01-01T04:00:00Z").expect("t4");
+    assert_eq!(
+        rates
+            .get_rate_for_country_on_date("NL", query_dt, RATE_STANDARD)
+            .await
+            .expect("recovered"),
+        22.0
+    );
+    assert_eq!(client.call_count(), 2);
+
+    // 48h later (past 24h stale_ttl) with outage -> MUST fail instead of serving expired stale data!
+    client.set_failing("prolonged outage");
+    *clock.lock().expect("clock") = Timestamp::from_str("2025-01-03T04:00:00Z").expect("t48");
+    assert!(
+        rates
+            .get_rate_for_country_on_date("NL", query_dt, RATE_STANDARD)
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn file_rates_store_refuses_symlinks_and_sets_restrictive_permissions() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+
+    let dir = tempfile::tempdir().expect("tempdir");
+    let real_file = dir.path().join("real.json");
+    let link_file = dir.path().join("link.json");
+
+    let mut table = RatesTable::new();
+    table.insert(
+        "NL".to_owned(),
+        vec![
+            Period::from_date(date(2019, 1, 1), BTreeMap::from([("standard".to_owned(), 21.0)])).expect("p"),
+        ],
+    );
+
+    let real_store = FileRatesStore::new(&real_file);
+    real_store.save(&table, Timestamp::now()).await.expect("save");
+    let mode = std::fs::metadata(&real_file).expect("meta").permissions().mode() & 0o777;
+    assert_eq!(mode, 0o600, "cache file must be created with 0600 mode");
+
+    symlink(&real_file, &link_file).expect("symlink");
+    let link_store = FileRatesStore::new(&link_file);
+    assert!(
+        link_store.load().await.expect("load").is_none(),
+        "symlink cache path must be refused"
+    );
+}
+
+#[tokio::test]
 async fn geolocation_parsers_and_ip_validation() {
     assert_eq!(parse_ip2c_response("1;NL;NLD;Netherlands"), Some("NL".to_owned()));
+    assert_eq!(parse_ip2c_response("0;NL;NLD;Netherlands"), None); // status != 1 rejected!
+    assert_eq!(parse_ip2c_response("2;NL;NLD;Netherlands"), None); // status != 1 rejected!
     assert_eq!(parse_ip2c_response("0;ZZ;ZZZ;Reserved"), None);
     assert_eq!(parse_ip2c_response("onlyonefield"), None);
     assert_eq!(parse_ip2c_response(""), None);
@@ -288,7 +491,6 @@ async fn geolocation_parsers_and_ip_validation() {
     assert_eq!(parse_ip2country_response(br#"{"countryCode":"ZZ"}"#), None);
     assert_eq!(parse_ip2country_response(br#"{"countryCode":123}"#), None);
 
-    // Local mock HTTP test for ip2c and ip2country + injection rejection before HTTP call
     let ip2c_body = "1;NL;NLD;Netherlands";
     let ip2c_resp = format!(
         "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -297,7 +499,6 @@ async fn geolocation_parsers_and_ip_validation() {
     );
     let (url, handle) = spawn_one_shot_http(ip2c_resp).await;
     let ip2c = HttpIp2cClient::with_options(&url, Duration::from_secs(5), 1024, true).expect("ip2c");
-    // Non-IP injection string must return Ok(None) WITHOUT touching the server!
     assert_eq!(ip2c.locate_ip_address("../../admin?x=1").await.expect("ok"), None);
     assert_eq!(
         ip2c.locate_ip_address("192.0.2.1").await.expect("ok"),
@@ -337,12 +538,58 @@ async fn geolocation_parsers_and_ip_validation() {
 }
 
 #[test]
-fn eu_reverse_charge_rules() {
+fn eu_reverse_charge_rules_respect_eu_vat_directive_scope() {
     assert!(is_eu_reverse_charge("NL", "DE", true));
-    assert!(is_eu_reverse_charge("NL", "XI", true));
+    assert!(is_eu_reverse_charge("NL", "GR", true));
+    assert_eq!(vat_prefix_to_country_code("EL"), "GR");
     assert!(!is_eu_reverse_charge("NL", "DE", false));
     assert!(!is_eu_reverse_charge("NL", "NL", true));
     assert!(!is_eu_reverse_charge("NL", "US", true));
     assert!(!is_eu_reverse_charge("GB", "DE", true));
+    // Excluded from EU VAT Directive territorial scope or goods-only (XI)
+    assert!(!is_eu_reverse_charge("NL", "AX", true));
+    assert!(!is_eu_reverse_charge("NL", "GF", true));
+    assert!(!is_eu_reverse_charge("NL", "XI", true));
     assert!(!is_eu_reverse_charge("nl", "de", true));
+}
+
+#[test]
+fn vies_xml_parser_accepts_xsd_boolean_1_and_0_and_rejects_other_values() {
+    let wrap = |val: &str| {
+        format!(
+            concat!(
+                r#"<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">"#,
+                r#"<soap:Body><ns2:checkVatResponse xmlns:ns2="urn:ec.europa.eu:taxud:vies:services:checkVat:types">"#,
+                r#"<ns2:countryCode>NL</ns2:countryCode>"#,
+                r#"<ns2:vatNumber>000000000B00</ns2:vatNumber>"#,
+                r#"<ns2:valid>{val}</ns2:valid>"#,
+                r#"</ns2:checkVatResponse></soap:Body></soap:Envelope>"#
+            ),
+            val = val
+        )
+    };
+    assert!(
+        parse_check_vat_soap_response(wrap("1").as_bytes())
+            .expect("1")
+            .valid
+    );
+    assert!(
+        !parse_check_vat_soap_response(wrap("0").as_bytes())
+            .expect("0")
+            .valid
+    );
+    assert!(
+        parse_check_vat_soap_response(wrap("true").as_bytes())
+            .expect("true")
+            .valid
+    );
+    assert!(
+        !parse_check_vat_soap_response(wrap("false").as_bytes())
+            .expect("false")
+            .valid
+    );
+    assert!(parse_check_vat_soap_response(wrap("TRUE").as_bytes()).is_err());
+    assert!(parse_check_vat_soap_response(wrap("2").as_bytes()).is_err());
+    assert!(parse_check_vat_soap_response(wrap("yes").as_bytes()).is_err());
+    assert!(parse_check_vat_soap_response(wrap("tr<!--split-->ue").as_bytes()).is_err());
 }

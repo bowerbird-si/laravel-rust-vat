@@ -15,9 +15,10 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
    URL path segments, query parameters, or redirect chains into outbound HTTP requests.
 4. **Cache file integrity:** Local rate caches must be written atomically, parsed defensively against
    corrupt or oversized payloads, and must not follow symlink traps when writing temp files.
-5. **Privacy of test and log data:** Logs never emit full raw remote responses or untrusted payloads;
-   tests and fixtures use only provably unassignable synthetic VAT numbers and RFC 5737 / RFC 3849
-   documentation IP addresses.
+5. **Privacy of test and log data:** Public error `Display` outputs sanitize and bound remote details
+   (single-line, 128-byte cap) so remote payloads never inject multiline log entries; tests and
+   fixtures use only provably unassignable synthetic VAT numbers, RFC 5737 / RFC 3849 documentation
+   addresses for HTTP/mock examples, and offline boundary addresses for IP range-filter tests.
 
 ## Trust boundaries and mitigations
 
@@ -29,7 +30,7 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
   - Cap VAT input length (max 64 bytes) and IP input length (max 128 bytes) before parsing.
   - Strict full-string byte/character validation without PCRE `$` trailing-newline matching; any
     trailing `\n` or control character is rejected.
-  - No regex backtracking engine needed: all 29 member-state format rules are implemented as
+  - No regex backtracking engine needed: all 29 EU/VIES prefix format rules are implemented as
     linear-time hand-written ASCII matchers (`O(n)` guaranteed).
   - `validate_vat_number` short-circuits on format failure and never sends unvalidated strings to VIES.
   - `VatRule` (Laravel validation rule) rejects non-string values, fails closed on VIES errors or
@@ -50,10 +51,15 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
   - Request construction rejects any `country_code` outside 2 ASCII uppercase letters and any
     `vat_number` containing control chars or non-ASCII/invalid characters, AND XML-escapes all
     interpolated text.
-  - XML parser (`quick-xml` streaming pull parser) never resolves external entities and explicitly
-    rejects any `<!DOCTYPE` or `<!ENTITY` declaration with `ViesError::MalformedResponse`.
-  - `<valid>` element must be present and strictly equal to `"true"` or `"false"` (trimmed); missing
-    or unexpected values return `ViesError::MalformedResponse`.
+  - XML parser (`roxmltree` with `allow_dtd: false`, `nodes_limit: 512`, and max depth 32) is
+    namespace-aware, never resolves external entities, and explicitly rejects any `<!DOCTYPE` or
+    `<!ENTITY` declaration with `ViesError::MalformedResponse`.
+  - Enforces one SOAP 1.1 or 1.2 `Envelope`, one `Body`, and one child element (either a SOAP `Fault`
+    or an EC VIES `checkVatResponse` in `urn:ec.europa.eu:taxud:vies:services:checkVat:types`).
+  - Scalar fields (`countryCode`, `vatNumber`, `valid`) must be unique and contain no nested child
+    elements or splitting comments; `<valid>` must be an `xsd:boolean` (`"true"`, `"false"`, `"1"`,
+    or `"0"`), and returned `countryCode` + `vatNumber` must match the requested VAT number before
+    returning success.
   - SOAP `<Fault>` strings (and HTTP 429/502/503/504 responses) are classified using the 6 upstream
     transient markers (`MS_UNAVAILABLE`, `SERVICE_UNAVAILABLE`, `TIMEOUT`, `MS_MAX_CONCURRENT_REQ`,
     `GLOBAL_MAX_CONCURRENT_REQ`, `IP_BLOCKED`) into `ViesError::ServiceUnavailable`; other faults map
@@ -66,15 +72,20 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
   outage taking down checkout when a stale cache exists.
 - **Mitigations:**
   - Default remote URL is `https://raw.githubusercontent.com/ibericode/vat-rates/master/vat-rates.json`.
-  - Bounded connect + request timeouts (default 10 seconds), max redirects 3 (HTTPS-only by default),
-    hard response size limit (default 2 MiB, configurable).
-  - Parser validates every country key (non-empty ASCII), every `effective_from` timestamp/date, and
-    every rate value (`f64::is_finite()` and `>= 0.0` and `<= 100.0`).
-  - `FileRatesStore` bounds cache file read size (2 MiB), treats unreadable/corrupt cache files as
-    missing (triggering re-fetch), and writes updates via an exclusively created temp file (`create_new`)
-    in the parent directory followed by atomic `rename`.
-  - On remote `ClientException`, `Rates` falls back to a previously loaded stale cache if one exists,
-    and otherwise propagates the error.
+  - Bounded connect + request timeouts (default 10 seconds), max redirects 3 (same-origin HTTPS-only
+    by default), `status.is_success()` required before parsing, and hard response size limit (default
+    2 MiB, configurable).
+  - Parser (`validate_rates_table`) validates non-empty table, every country key (non-empty ASCII),
+    every `effective_from` timestamp/date, and every rate value (`f64::is_finite()` and `0.0..=100.0`).
+    Both `FileRatesStore` and `CacheRatesStore` enforce the byte cap and re-run `validate_rates_table`
+    on every read, treating corrupt or out-of-range cached entries as misses.
+  - `FileRatesStore` refuses symlinks (`symlink_metadata`), validates regular-file type and size on
+    the opened handle, creates temp files with `create_new` and `0600` permissions on Unix, and
+    publishes atomically via `rename`. Callers must store cache files in a private application-owned
+    directory rather than world-writable `/tmp`.
+  - On remote `ClientError`, `Rates` falls back to a previously loaded stale cache within its
+    configured `stale_ttl` horizon, tracks fetch timestamps in memory so workers retry after outages
+    instead of pinning stale rates forever, and otherwise propagates the error.
 
 ### 4. IP geolocation (`Geolocator`, `Ip2cClient`, `Ip2CountryClient`)
 
@@ -84,9 +95,10 @@ and influences tax and invoicing decisions (VAT validity and B2B reverse-charge 
 - **Mitigations:**
   - `locate_ip_address` validates the input with `std::net::IpAddr::from_str` before building any
     outbound URL. Empty or non-IP strings return `Ok(None)` without making an HTTP request.
-  - Bound response size (default 16 KiB), timeouts (default 10 seconds), and max redirects (3).
-  - Validate returned country code is exactly 2 ASCII uppercase letters and not `"ZZ"`; otherwise
-    return `Ok(None)`.
+  - Bound response size (default 16 KiB), timeouts (default 10 seconds), `status.is_success()` check,
+    and max redirects (3, same-origin HTTPS-only by default).
+  - Require `IP2C` status field `== "1"`, and validate returned country code is exactly 2 ASCII
+    uppercase letters and not `"ZZ"`; otherwise return `Ok(None)`.
 
 ## Fuzz targets
 

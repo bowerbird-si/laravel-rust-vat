@@ -8,4 +8,15 @@ versioning rules: while the version is `0.x`, a minor release may break, a patch
 
 ### Added
 
-- The package scaffold.
+- `laravel-rust-vat-core`: framework-free Rust port of `ibericode/vat` 2.2.2 verified against 234 PHP 8.4.27 conformance fixtures:
+  - Linear-time ASCII VAT format validation across all 29 EU/VIES prefixes (including `EL` and `XI`) plus ISO country-code and public IP validation matching PHP `filter_var(..., FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)`.
+  - Fail-closed EC VIES SOAP 1.1/1.2 client (`HttpViesClient`, `MockViesClient`, `ViesClient`) with namespace-aware XXE-safe XML parsing (`roxmltree`, DTD/XXE rejected), response identity verification, bounded timeouts/sizes, and transient fault classification (`MS_UNAVAILABLE`, `SERVICE_UNAVAILABLE`, `TIMEOUT`, `MS_MAX_CONCURRENT_REQ`, `GLOBAL_MAX_CONCURRENT_REQ`, `IP_BLOCKED`).
+  - Historical EU VAT rate lookups by country and date (`Rates`, `HttpRatesClient`, `FileRatesStore`, `StaticRatesClient`) with atomic `0600` file caching, symlink refusal, semantic rate validation (`0.0..=100.0`), stale-fallback recovery, and bounded `stale_ttl`.
+  - Immutable `Countries` table (249 ISO-3166-1-alpha2 entries plus `XI`, 34 upstream EU codes), preliminary EU B2B reverse-charge helper (`is_eu_reverse_charge`, `vat_prefix_to_country_code`), and IP geolocation (`Geolocator`, `HttpIp2cClient`, `HttpIp2CountryClient`).
+  - Four `libFuzzer` targets (`vat_format`, `vies_xml`, `rates_json`, `geolocation_parse`) and a repository-wide synthetic-data scan test.
+- `laravel-rust-vat`: Laravel for Rust 0.3 adapter providing `VatConfig` (`VAT_*` env section), `VatServiceProvider`, `VatService`, `VatRule` (format and fail-closed VIES existence validation), size-bounded `CacheRatesStore`, and per-application `testing::fake()` guarded by `APP_ENV=testing`.
+- Complete package documentation (`docs/`), threat model (`design/threat-model.md`), and PHP migration guide (`docs/migrating-from-php.md`).
+
+### Changed
+
+- Deliberate safety differences from `ibericode/vat` 2.2.2: compile-time immutable `Countries`, rejection of trailing newlines in VAT numbers, `IpAddr` validation prior to geolocation HTTP requests, strict `IP2C` status and `IP2Country` `"ZZ"` handling, static SOAP envelope without runtime WSDL fetch plus VIES response identity matching, UTC midnight for daily rate lookups, and strict rate JSON validation (`0.0..=100.0`, non-empty table).

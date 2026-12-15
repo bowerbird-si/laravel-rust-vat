@@ -1,4 +1,4 @@
-//! European Commission VIES SOAP client, XML parser, and mock client.
+//! European Commission VIES SOAP client, namespace-aware XML parser, and mock client.
 //!
 //! PHP equivalents: `Ibericode\Vat\Vies\Client`, `Ibericode\Vat\Vies\ViesException`, and
 //! `Ibericode\Vat\Vies\ViesServiceUnavailableException`.
@@ -9,10 +9,12 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use roxmltree::{Document, Node, ParsingOptions};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::ViesError;
+use crate::error::sanitize_error_detail;
 
 /// Default EC VIES SOAP 1.1 endpoint URL.
 pub const DEFAULT_VIES_ENDPOINT: &str = "https://ec.europa.eu/taxation_customs/vies/services/checkVatService";
@@ -23,11 +25,20 @@ pub const DEFAULT_VIES_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default VIES response size cap (64 KiB).
 pub const DEFAULT_VIES_MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
+/// SOAP 1.1 envelope namespace URI.
+const SOAP_1_1_NS: &str = "http://schemas.xmlsoap.org/soap/envelope/";
+
+/// SOAP 1.2 envelope namespace URI.
+const SOAP_1_2_NS: &str = "http://www.w3.org/2003/05/soap-envelope";
+
+/// EC VIES `checkVat` XML types namespace URI.
+const VIES_TYPES_NS: &str = "urn:ec.europa.eu:taxud:vies:services:checkVat:types";
+
 /// Maximum XML element nesting depth allowed when parsing VIES SOAP responses.
 const MAX_XML_DEPTH: usize = 32;
 
-/// Maximum number of XML tags processed in a single VIES SOAP response.
-const MAX_XML_ELEMENTS: usize = 512;
+/// Maximum number of XML nodes allowed when parsing VIES SOAP responses.
+const MAX_XML_NODES: u32 = 512;
 
 /// Upstream VIES fault strings indicating transient unavailability.
 const TRANSIENT_FAULT_STRINGS: &[&str] = &[
@@ -118,6 +129,42 @@ pub fn is_transient_fault(fault_string: &str) -> bool {
         .any(|needle| upper.contains(needle))
 }
 
+/// Normalizes a VAT number body for identity comparison (ASCII uppercase, spaces removed).
+fn normalize_vat_part(value: &str) -> String {
+    value
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .map(|b| b.to_ascii_uppercase() as char)
+        .collect()
+}
+
+/// Verifies that the `(country_code, vat_number)` returned in a [`ViesResponse`] matches the
+/// requested VAT identity.
+///
+/// Prevents a misrouted or replayed positive VIES reply for trader A from passing verification
+/// for trader B.
+///
+/// # Errors
+///
+/// Returns [`ViesError::MalformedResponse`] if the returned identity is empty or does not match.
+pub fn verify_vies_response_identity(
+    requested_country: &str,
+    requested_number: &str,
+    response: &ViesResponse,
+) -> Result<(), ViesError> {
+    let req_cc = requested_country.trim().to_ascii_uppercase();
+    let resp_cc = response.country_code.trim().to_ascii_uppercase();
+    let req_num = normalize_vat_part(requested_number);
+    let resp_num = normalize_vat_part(&response.vat_number);
+
+    if resp_cc.is_empty() || resp_num.is_empty() || resp_cc != req_cc || resp_num != req_num {
+        return Err(ViesError::MalformedResponse(
+            "VIES response VAT identity does not match request".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 /// Async client interface for European Commission VIES checks.
 ///
 /// PHP equivalent: `Ibericode\Vat\Vies\Client`.
@@ -141,6 +188,7 @@ pub trait ViesClient: Send + Sync {
     ) -> BoxFuture<'a, Result<bool, ViesError>> {
         Box::pin(async move {
             let info = self.get_info(country_code, vat_number).await?;
+            verify_vies_response_identity(country_code, vat_number, &info)?;
             Ok(info.valid)
         })
     }
@@ -240,17 +288,23 @@ fn xml_escape(input: &str) -> String {
     out
 }
 
-/// Parses a VIES SOAP XML response or fault without resolving external entities or DTDs.
+/// Parses a VIES SOAP XML response or fault using a namespace-aware XML 1.0 parser with DTD
+/// support disabled.
 ///
-/// Rejects `<!DOCTYPE` / `<!ENTITY`, excessive nesting depth, malformed XML, and responses
-/// missing a strict `"true"` or `"false"` `<valid>` element.
+/// Enforces:
+/// - Response byte cap (`DEFAULT_VIES_MAX_RESPONSE_BYTES`) and valid UTF-8
+/// - Rejection of `<!DOCTYPE` / `<!ENTITY` / DTD declarations
+/// - SOAP 1.1 or SOAP 1.2 `Envelope` namespace and a single `Body` child in that namespace
+/// - Either a single SOAP `Fault` or a single `checkVatResponse` in the EC VIES namespace
+/// - Unique text-only `<countryCode>`, `<vatNumber>`, and strictly `"true"`/`"false"` `<valid>`
+///   elements (no child elements inside leaf fields)
 ///
 /// # Errors
 ///
 /// - [`ViesError::ResponseTooLarge`] if `xml.len() > DEFAULT_VIES_MAX_RESPONSE_BYTES`
 /// - [`ViesError::ServiceUnavailable`] for SOAP faults matching [`is_transient_fault`]
 /// - [`ViesError::Fault`] for definitive SOAP faults
-/// - [`ViesError::MalformedResponse`] for invalid XML, DTD/XXE constructs, or missing `<valid>`
+/// - [`ViesError::MalformedResponse`] for invalid XML, wrong namespaces, DTD/XXE, or missing fields
 pub fn parse_check_vat_soap_response(xml: &[u8]) -> Result<ViesResponse, ViesError> {
     parse_check_vat_soap_response_with_limit(xml, DEFAULT_VIES_MAX_RESPONSE_BYTES)
 }
@@ -270,448 +324,291 @@ pub fn parse_check_vat_soap_response_with_limit(
     let text = std::str::from_utf8(xml)
         .map_err(|_| ViesError::MalformedResponse("response is not valid UTF-8".to_owned()))?;
 
-    // Reject DTD / entity declarations up front (case-insensitive) to prevent XXE / billion-laughs.
-    let upper_prefix_check = text.to_ascii_uppercase();
-    if upper_prefix_check.contains("<!DOCTYPE")
-        || upper_prefix_check.contains("<!ENTITY")
-        || upper_prefix_check.contains("<!ATTLIST")
-        || upper_prefix_check.contains("<!ELEMENT")
+    let upper = text.to_ascii_uppercase();
+    if upper.contains("<!DOCTYPE")
+        || upper.contains("<!ENTITY")
+        || upper.contains("<!ATTLIST")
+        || upper.contains("<!ELEMENT")
     {
         return Err(ViesError::MalformedResponse(
             "XML DTD and entity declarations are forbidden".to_owned(),
         ));
     }
 
-    let mut parser = SoapParser::new(text);
-    parser.parse()
-}
+    let doc = Document::parse_with_options(
+        text,
+        ParsingOptions {
+            allow_dtd: false,
+            nodes_limit: MAX_XML_NODES,
+            entity_resolver: None,
+        },
+    )
+    .map_err(|_| ViesError::MalformedResponse("invalid XML document".to_owned()))?;
 
-struct SoapParser<'a> {
-    src: &'a str,
-    bytes: &'a [u8],
-    pos: usize,
-    stack: Vec<String>,
-    element_count: usize,
-    saw_envelope: bool,
-    saw_response: bool,
-    saw_fault: bool,
-    // Response fields
-    country_code: Option<String>,
-    vat_number: Option<String>,
-    request_date: Option<String>,
-    valid_raw: Option<String>,
-    valid_count: usize,
-    name: Option<String>,
-    address: Option<String>,
-    // Fault fields
-    fault_code: Option<String>,
-    fault_string: Option<String>,
-}
+    let root = doc.root_element();
+    enforce_max_depth(root, 1)?;
 
-impl<'a> SoapParser<'a> {
-    fn new(src: &'a str) -> Self {
-        Self {
-            src,
-            bytes: src.as_bytes(),
-            pos: 0,
-            stack: Vec::new(),
-            element_count: 0,
-            saw_envelope: false,
-            saw_response: false,
-            saw_fault: false,
-            country_code: None,
-            vat_number: None,
-            request_date: None,
-            valid_raw: None,
-            valid_count: 0,
-            name: None,
-            address: None,
-            fault_code: None,
-            fault_string: None,
+    let soap_ns = match (root.tag_name().namespace(), root.tag_name().name()) {
+        (Some(SOAP_1_1_NS), "Envelope") => SOAP_1_1_NS,
+        (Some(SOAP_1_2_NS), "Envelope") => SOAP_1_2_NS,
+        _ => {
+            return Err(ViesError::MalformedResponse(
+                "XML root element is not a SOAP 1.1 or 1.2 Envelope".to_owned(),
+            ));
         }
-    }
+    };
 
-    fn parse(&mut self) -> Result<ViesResponse, ViesError> {
-        // Strip optional UTF-8 BOM
-        if self.src.starts_with('\u{feff}') {
-            self.pos = '\u{feff}'.len_utf8();
-        }
-
-        while self.pos < self.bytes.len() {
-            let next_lt = match self.src[self.pos..].find('<') {
-                Some(rel) => self.pos + rel,
-                None => {
-                    let trailing = &self.src[self.pos..];
-                    if !trailing.trim().is_empty() && self.stack.is_empty() {
-                        return Err(ViesError::MalformedResponse(
-                            "unexpected trailing text outside XML root".to_owned(),
-                        ));
-                    }
-                    self.pos = self.bytes.len();
-                    break;
+    let mut body_node: Option<Node<'_, '_>> = None;
+    for child in root.children().filter(Node::is_element) {
+        match (child.tag_name().namespace(), child.tag_name().name()) {
+            (Some(ns), "Body") if ns == soap_ns => {
+                if body_node.is_some() {
+                    return Err(ViesError::MalformedResponse(
+                        "SOAP Envelope contains multiple Body elements".to_owned(),
+                    ));
                 }
-            };
-
-            if next_lt > self.pos {
-                let text_chunk = &self.src[self.pos..next_lt];
-                if self.stack.is_empty() {
-                    if !text_chunk.trim().is_empty() {
-                        return Err(ViesError::MalformedResponse(
-                            "unexpected text outside XML root".to_owned(),
-                        ));
-                    }
-                } else {
-                    let unescaped = unescape_xml(text_chunk)?;
-                    self.record_text(&unescaped)?;
-                }
-                self.pos = next_lt;
+                body_node = Some(child);
             }
-
-            self.parse_markup()?;
-        }
-
-        if !self.stack.is_empty() {
-            return Err(ViesError::MalformedResponse("unclosed XML element".to_owned()));
-        }
-
-        if !self.saw_envelope {
-            return Err(ViesError::MalformedResponse("missing SOAP Envelope".to_owned()));
-        }
-
-        if self.saw_fault && self.saw_response {
-            return Err(ViesError::MalformedResponse(
-                "SOAP body contains both Fault and checkVatResponse".to_owned(),
-            ));
-        }
-
-        if self.saw_fault {
-            let message = self
-                .fault_string
-                .take()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty())
-                .or_else(|| self.fault_code.clone())
-                .unwrap_or_else(|| "VIES SOAP fault".to_owned());
-            let code = self.fault_code.take().map(|s| s.trim().to_owned());
-            if is_transient_fault(&message) || code.as_deref().is_some_and(is_transient_fault) {
-                return Err(ViesError::ServiceUnavailable { code, message });
-            }
-            return Err(ViesError::Fault { code, message });
-        }
-
-        if !self.saw_response {
-            return Err(ViesError::MalformedResponse(
-                "SOAP body contains neither checkVatResponse nor Fault".to_owned(),
-            ));
-        }
-
-        if self.valid_count != 1 {
-            return Err(ViesError::MalformedResponse(
-                "VIES response is missing a unique \"valid\" field".to_owned(),
-            ));
-        }
-
-        let valid = match self.valid_raw.as_deref().map(str::trim) {
-            Some("true") => true,
-            Some("false") => false,
+            (Some(ns), "Header") if ns == soap_ns => {}
             _ => {
                 return Err(ViesError::MalformedResponse(
-                    "VIES \"valid\" field must be strictly \"true\" or \"false\"".to_owned(),
+                    "unexpected element directly inside SOAP Envelope".to_owned(),
                 ));
             }
-        };
-
-        Ok(ViesResponse {
-            country_code: self
-                .country_code
-                .take()
-                .map(|s| s.trim().to_owned())
-                .unwrap_or_default(),
-            vat_number: self
-                .vat_number
-                .take()
-                .map(|s| s.trim().to_owned())
-                .unwrap_or_default(),
-            request_date: self
-                .request_date
-                .take()
-                .map(|s| s.trim().to_owned())
-                .filter(|s| !s.is_empty()),
-            valid,
-            name: self.name.take().filter(|s| !s.is_empty()),
-            address: self.address.take().filter(|s| !s.is_empty()),
-        })
-    }
-
-    fn parse_markup(&mut self) -> Result<(), ViesError> {
-        let rest = &self.src[self.pos..];
-        if let Some(after_comment) = rest.strip_prefix("<!--") {
-            let end = after_comment
-                .find("-->")
-                .ok_or_else(|| ViesError::MalformedResponse("unterminated XML comment".to_owned()))?;
-            self.pos += 4 + end + 3;
-            return Ok(());
-        }
-        if let Some(after_cdata) = rest.strip_prefix("<![CDATA[") {
-            let end = after_cdata
-                .find("]]>")
-                .ok_or_else(|| ViesError::MalformedResponse("unterminated CDATA section".to_owned()))?;
-            if self.stack.is_empty() {
-                return Err(ViesError::MalformedResponse("CDATA outside XML root".to_owned()));
-            }
-            let cdata = &after_cdata[..end];
-            self.record_text(cdata)?;
-            self.pos += 9 + end + 3;
-            return Ok(());
-        }
-        if let Some(after_pi) = rest.strip_prefix("<?") {
-            let end = after_pi.find("?>").ok_or_else(|| {
-                ViesError::MalformedResponse("unterminated processing instruction".to_owned())
-            })?;
-            self.pos += 2 + end + 2;
-            return Ok(());
-        }
-        if rest.starts_with("<!") {
-            return Err(ViesError::MalformedResponse(
-                "forbidden XML declaration construct".to_owned(),
-            ));
-        }
-        if rest.starts_with("</") {
-            let close_gt = find_tag_end(rest)
-                .ok_or_else(|| ViesError::MalformedResponse("unterminated closing tag".to_owned()))?;
-            let raw_name = rest[2..close_gt].trim();
-            let local = local_xml_name(raw_name)?;
-            match self.stack.pop() {
-                Some(expected) if expected == local => {}
-                _ => {
-                    return Err(ViesError::MalformedResponse(format!(
-                        "mismatched closing tag </{local}>"
-                    )));
-                }
-            }
-            self.pos += close_gt + 1;
-            return Ok(());
-        }
-
-        // Start or self-closing tag
-        let close_gt = find_tag_end(rest)
-            .ok_or_else(|| ViesError::MalformedResponse("unterminated start tag".to_owned()))?;
-        let inner = rest[1..close_gt].trim();
-        if inner.is_empty() {
-            return Err(ViesError::MalformedResponse("empty XML tag".to_owned()));
-        }
-        let self_closing = inner.ends_with('/');
-        let tag_body = if self_closing {
-            inner[..inner.len() - 1].trim_end()
-        } else {
-            inner
-        };
-
-        let name_end = tag_body
-            .find(|c: char| c.is_ascii_whitespace())
-            .unwrap_or(tag_body.len());
-        let raw_name = &tag_body[..name_end];
-        let local = local_xml_name(raw_name)?.to_owned();
-
-        self.element_count += 1;
-        if self.element_count > MAX_XML_ELEMENTS {
-            return Err(ViesError::MalformedResponse(
-                "XML element count exceeded safety limit".to_owned(),
-            ));
-        }
-
-        if self.stack.is_empty() {
-            if self.saw_envelope {
-                return Err(ViesError::MalformedResponse(
-                    "multiple XML root elements".to_owned(),
-                ));
-            }
-            if local != "Envelope" {
-                return Err(ViesError::MalformedResponse(
-                    "XML root element is not SOAP Envelope".to_owned(),
-                ));
-            }
-            self.saw_envelope = true;
-        }
-
-        if self.stack.len() >= MAX_XML_DEPTH {
-            return Err(ViesError::MalformedResponse(
-                "XML nesting depth exceeded safety limit".to_owned(),
-            ));
-        }
-
-        self.stack.push(local);
-        self.on_element_open()?;
-        if self_closing {
-            self.stack.pop();
-        }
-        self.pos += close_gt + 1;
-        Ok(())
-    }
-
-    fn on_element_open(&mut self) -> Result<(), ViesError> {
-        if self.path_is(&["Envelope", "Body", "checkVatResponse"]) {
-            if self.saw_response {
-                return Err(ViesError::MalformedResponse(
-                    "duplicate checkVatResponse element".to_owned(),
-                ));
-            }
-            self.saw_response = true;
-        } else if self.path_is(&["Envelope", "Body", "Fault"]) {
-            if self.saw_fault {
-                return Err(ViesError::MalformedResponse(
-                    "duplicate SOAP Fault element".to_owned(),
-                ));
-            }
-            self.saw_fault = true;
-        } else if self.path_is(&["Envelope", "Body", "checkVatResponse", "valid"]) {
-            self.valid_count += 1;
-        }
-        Ok(())
-    }
-
-    fn record_text(&mut self, text: &str) -> Result<(), ViesError> {
-        if self.path_is(&["Envelope", "Body", "checkVatResponse", "countryCode"]) {
-            self.country_code.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "checkVatResponse", "vatNumber"]) {
-            self.vat_number.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "checkVatResponse", "requestDate"]) {
-            self.request_date.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "checkVatResponse", "valid"]) {
-            self.valid_raw.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "checkVatResponse", "name"]) {
-            self.name.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "checkVatResponse", "address"]) {
-            self.address.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "Fault", "faultcode"])
-            || self.path_is(&["Envelope", "Body", "Fault", "Code", "Value"])
-        {
-            self.fault_code.get_or_insert_with(String::new).push_str(text);
-        } else if self.path_is(&["Envelope", "Body", "Fault", "faultstring"])
-            || self.path_is(&["Envelope", "Body", "Fault", "Reason", "Text"])
-        {
-            self.fault_string.get_or_insert_with(String::new).push_str(text);
-        }
-        Ok(())
-    }
-
-    fn path_is(&self, expected: &[&str]) -> bool {
-        self.stack.len() == expected.len()
-            && self
-                .stack
-                .iter()
-                .zip(expected.iter())
-                .all(|(actual, exp)| actual == exp)
-    }
-}
-
-fn find_tag_end(rest: &str) -> Option<usize> {
-    let mut quote: Option<u8> = None;
-    for (idx, b) in rest.bytes().enumerate().skip(1) {
-        match quote {
-            Some(q) if b == q => quote = None,
-            Some(_) => {}
-            None if b == b'"' || b == b'\'' => quote = Some(b),
-            None if b == b'>' => return Some(idx),
-            None if b == b'<' => return None,
-            None => {}
         }
     }
-    None
-}
 
-fn local_xml_name(raw: &str) -> Result<&str, ViesError> {
-    if raw.is_empty() {
-        return Err(ViesError::MalformedResponse("empty XML element name".to_owned()));
-    }
-    let mut parts = raw.split(':');
-    let first = parts.next().unwrap_or("");
-    let local = match parts.next() {
-        Some(second) => {
-            if parts.next().is_some() || first.is_empty() {
-                return Err(ViesError::MalformedResponse(
-                    "invalid XML qualified name".to_owned(),
-                ));
-            }
-            second
-        }
-        None => first,
-    };
-    if local.is_empty()
-        || !local
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'))
-    {
+    let body =
+        body_node.ok_or_else(|| ViesError::MalformedResponse("SOAP Envelope is missing Body".to_owned()))?;
+
+    let body_elements: Vec<Node<'_, '_>> = body.children().filter(Node::is_element).collect();
+    if body_elements.len() != 1 {
         return Err(ViesError::MalformedResponse(
-            "invalid XML element name".to_owned(),
+            "SOAP Body must contain exactly one element".to_owned(),
         ));
     }
-    Ok(local)
+
+    let payload = body_elements[0];
+    match (payload.tag_name().namespace(), payload.tag_name().name()) {
+        (Some(ns), "Fault") if ns == soap_ns => Err(parse_soap_fault(payload, soap_ns)),
+        (Some(VIES_TYPES_NS), "checkVatResponse") => parse_check_vat_response_node(payload),
+        _ => Err(ViesError::MalformedResponse(
+            "SOAP Body contains neither a SOAP Fault nor a VIES checkVatResponse".to_owned(),
+        )),
+    }
 }
 
-fn unescape_xml(input: &str) -> Result<String, ViesError> {
-    if !input.contains('&') {
-        return Ok(input.to_owned());
+fn enforce_max_depth(node: Node<'_, '_>, depth: usize) -> Result<(), ViesError> {
+    if depth > MAX_XML_DEPTH {
+        return Err(ViesError::MalformedResponse(
+            "XML nesting depth exceeded safety limit".to_owned(),
+        ));
     }
-    let mut out = String::with_capacity(input.len());
-    let mut pos = 0;
-    while pos < input.len() {
-        let rest = &input[pos..];
-        let Some(amp_rel) = rest.find('&') else {
-            out.push_str(rest);
-            break;
-        };
-        out.push_str(&rest[..amp_rel]);
-        let after_amp = &rest[amp_rel + 1..];
-        let Some(semi_rel) = after_amp.find(';') else {
-            return Err(ViesError::MalformedResponse(
-                "unterminated XML entity reference".to_owned(),
-            ));
-        };
-        let entity = &after_amp[..semi_rel];
-        match entity {
-            "amp" => out.push('&'),
-            "lt" => out.push('<'),
-            "gt" => out.push('>'),
-            "quot" => out.push('"'),
-            "apos" => out.push('\''),
-            _ if entity.starts_with("#x") || entity.starts_with("#X") => {
-                let code = u32::from_str_radix(&entity[2..], 16).map_err(|_| {
-                    ViesError::MalformedResponse("invalid hex XML character reference".to_owned())
-                })?;
-                if code == 0 {
-                    return Err(ViesError::MalformedResponse(
-                        "NUL XML character reference is forbidden".to_owned(),
-                    ));
-                }
-                let ch = char::from_u32(code).ok_or_else(|| {
-                    ViesError::MalformedResponse("invalid Unicode scalar in XML reference".to_owned())
-                })?;
-                out.push(ch);
+    for child in node.children().filter(Node::is_element) {
+        enforce_max_depth(child, depth + 1)?;
+    }
+    Ok(())
+}
+
+/// Reads leaf text content strictly: rejects any nested child elements or processing instructions,
+/// and rejects comments splitting character data inside scalar fields like `<valid>`.
+fn read_strict_scalar_text(node: Node<'_, '_>, allow_comments: bool) -> Result<String, ViesError> {
+    let mut text = String::new();
+    for child in node.children() {
+        if child.is_text() {
+            if let Some(t) = child.text() {
+                text.push_str(t);
             }
-            _ if entity.starts_with('#') => {
-                let code = entity[1..].parse::<u32>().map_err(|_| {
-                    ViesError::MalformedResponse("invalid decimal XML character reference".to_owned())
-                })?;
-                if code == 0 {
+        } else if child.is_comment() && allow_comments {
+            continue;
+        } else {
+            return Err(ViesError::MalformedResponse(format!(
+                "unexpected non-text child inside <{}>",
+                node.tag_name().name()
+            )));
+        }
+    }
+    Ok(text)
+}
+
+fn parse_check_vat_response_node(node: Node<'_, '_>) -> Result<ViesResponse, ViesError> {
+    let mut country_code: Option<String> = None;
+    let mut vat_number: Option<String> = None;
+    let mut request_date: Option<String> = None;
+    let mut valid_raw: Option<String> = None;
+    let mut name: Option<String> = None;
+    let mut address: Option<String> = None;
+
+    for child in node.children().filter(Node::is_element) {
+        // EC VIES children live either in VIES_TYPES_NS or unqualified (elementFormDefault).
+        if let Some(ns) = child.tag_name().namespace()
+            && ns != VIES_TYPES_NS
+        {
+            return Err(ViesError::MalformedResponse(
+                "unexpected namespace inside checkVatResponse".to_owned(),
+            ));
+        }
+
+        match child.tag_name().name() {
+            "countryCode" => {
+                if country_code.is_some() {
                     return Err(ViesError::MalformedResponse(
-                        "NUL XML character reference is forbidden".to_owned(),
+                        "duplicate countryCode element".to_owned(),
                     ));
                 }
-                let ch = char::from_u32(code).ok_or_else(|| {
-                    ViesError::MalformedResponse("invalid Unicode scalar in XML reference".to_owned())
-                })?;
-                out.push(ch);
+                country_code = Some(read_strict_scalar_text(child, false)?.trim().to_owned());
+            }
+            "vatNumber" => {
+                if vat_number.is_some() {
+                    return Err(ViesError::MalformedResponse(
+                        "duplicate vatNumber element".to_owned(),
+                    ));
+                }
+                vat_number = Some(read_strict_scalar_text(child, false)?.trim().to_owned());
+            }
+            "requestDate" => {
+                if request_date.is_some() {
+                    return Err(ViesError::MalformedResponse(
+                        "duplicate requestDate element".to_owned(),
+                    ));
+                }
+                let val = read_strict_scalar_text(child, false)?.trim().to_owned();
+                request_date = if val.is_empty() { None } else { Some(val) };
+            }
+            "valid" => {
+                if valid_raw.is_some() {
+                    return Err(ViesError::MalformedResponse("duplicate valid element".to_owned()));
+                }
+                valid_raw = Some(read_strict_scalar_text(child, false)?);
+            }
+            "name" => {
+                if name.is_some() {
+                    return Err(ViesError::MalformedResponse("duplicate name element".to_owned()));
+                }
+                let val = read_strict_scalar_text(child, true)?;
+                name = if val.is_empty() { None } else { Some(val) };
+            }
+            "address" => {
+                if address.is_some() {
+                    return Err(ViesError::MalformedResponse(
+                        "duplicate address element".to_owned(),
+                    ));
+                }
+                let val = read_strict_scalar_text(child, true)?;
+                address = if val.is_empty() { None } else { Some(val) };
             }
             _ => {
-                return Err(ViesError::MalformedResponse(format!(
-                    "unsupported XML entity &{entity};"
-                )));
+                // Ignore unknown optional VIES extension fields only if they have no unexpected structure.
             }
         }
-        pos += amp_rel + 1 + semi_rel + 1;
     }
-    Ok(out)
+
+    let valid = match valid_raw.as_deref().map(str::trim) {
+        Some("true" | "1") => true,
+        Some("false" | "0") => false,
+        Some(_) => {
+            return Err(ViesError::MalformedResponse(
+                "VIES \"valid\" field must be an xsd:boolean (\"true\", \"false\", \"1\", or \"0\")"
+                    .to_owned(),
+            ));
+        }
+        None => {
+            return Err(ViesError::MalformedResponse(
+                "VIES response is missing the \"valid\" field".to_owned(),
+            ));
+        }
+    };
+
+    let country_code = country_code
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ViesError::MalformedResponse("VIES response is missing \"countryCode\"".to_owned()))?;
+    let vat_number = vat_number
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| ViesError::MalformedResponse("VIES response is missing \"vatNumber\"".to_owned()))?;
+
+    Ok(ViesResponse {
+        country_code,
+        vat_number,
+        request_date,
+        valid,
+        name,
+        address,
+    })
+}
+
+fn parse_soap_fault(fault_node: Node<'_, '_>, soap_ns: &str) -> ViesError {
+    let mut fault_code: Option<String> = None;
+    let mut fault_string: Option<String> = None;
+
+    if soap_ns == SOAP_1_1_NS {
+        for child in fault_node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "faultcode" if fault_code.is_none() => {
+                    if let Ok(text) = read_strict_scalar_text(child, true) {
+                        let clean = sanitize_error_detail(&text);
+                        if !clean.is_empty() {
+                            fault_code = Some(clean);
+                        }
+                    }
+                }
+                "faultstring" if fault_string.is_none() => {
+                    if let Ok(text) = read_strict_scalar_text(child, true) {
+                        let clean = sanitize_error_detail(&text);
+                        if !clean.is_empty() {
+                            fault_string = Some(clean);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    } else {
+        for child in fault_node.children().filter(Node::is_element) {
+            match child.tag_name().name() {
+                "Code" if fault_code.is_none() => {
+                    if let Some(val) = child
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "Value")
+                        && let Ok(text) = read_strict_scalar_text(val, true)
+                    {
+                        let clean = sanitize_error_detail(&text);
+                        if !clean.is_empty() {
+                            fault_code = Some(clean);
+                        }
+                    }
+                }
+                "Reason" if fault_string.is_none() => {
+                    if let Some(val) = child
+                        .children()
+                        .find(|n| n.is_element() && n.tag_name().name() == "Text")
+                        && let Ok(text) = read_strict_scalar_text(val, true)
+                    {
+                        let clean = sanitize_error_detail(&text);
+                        if !clean.is_empty() {
+                            fault_string = Some(clean);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let message = fault_string
+        .or_else(|| fault_code.clone())
+        .unwrap_or_else(|| "VIES SOAP fault".to_owned());
+
+    if is_transient_fault(&message) || fault_code.as_deref().is_some_and(is_transient_fault) {
+        ViesError::ServiceUnavailable {
+            code: fault_code,
+            message,
+        }
+    } else {
+        ViesError::Fault {
+            code: fault_code,
+            message,
+        }
+    }
 }
 
 /// Builder for [`HttpViesClient`].
@@ -829,7 +726,8 @@ impl HttpViesClientBuilder {
 /// HTTPS SOAP 1.1 client for the European Commission VIES service.
 ///
 /// Posts a static SOAP 1.1 envelope directly to the VIES endpoint (no runtime WSDL fetch),
-/// disables redirects, bounds response sizes and timeouts, and parses XML without external entities.
+/// disables redirects, bounds response sizes and timeouts, parses XML with DTD disabled, and
+/// verifies that the returned VAT identity matches the request.
 ///
 /// PHP equivalent: `Ibericode\Vat\Vies\Client`.
 #[derive(Debug, Clone)]
@@ -897,7 +795,9 @@ impl ViesClient for HttpViesClient {
             let body = read_bounded_vies_body(response, self.max_response_bytes).await?;
 
             if status.is_success() {
-                return parse_check_vat_soap_response_with_limit(&body, self.max_response_bytes);
+                let parsed = parse_check_vat_soap_response_with_limit(&body, self.max_response_bytes)?;
+                verify_vies_response_identity(country_code, vat_number, &parsed)?;
+                return Ok(parsed);
             }
 
             // SOAP 1.1 delivers Fault responses with HTTP 500; classify any valid SOAP Fault first.
@@ -1042,21 +942,26 @@ impl ViesClient for MockViesClient {
             match reply {
                 MockViesReply::Response(mut resp) => {
                     if resp.country_code.is_empty() {
-                        resp.country_code = country;
+                        resp.country_code = country.clone();
                     }
                     if resp.vat_number.is_empty() {
-                        resp.vat_number = number;
+                        resp.vat_number = number.clone();
                     }
+                    verify_vies_response_identity(&country, &number, &resp)?;
                     Ok(resp)
                 }
-                MockViesReply::RawXml(bytes) => parse_check_vat_soap_response(&bytes),
+                MockViesReply::RawXml(bytes) => {
+                    let parsed = parse_check_vat_soap_response(&bytes)?;
+                    verify_vies_response_identity(&country, &number, &parsed)?;
+                    Ok(parsed)
+                }
                 MockViesReply::Unavailable(msg) => Err(ViesError::ServiceUnavailable {
                     code: Some("Server".to_owned()),
-                    message: msg,
+                    message: sanitize_error_detail(&msg),
                 }),
                 MockViesReply::Fault(msg) => Err(ViesError::Fault {
                     code: Some("Server".to_owned()),
-                    message: msg,
+                    message: sanitize_error_detail(&msg),
                 }),
                 MockViesReply::Timeout => Err(ViesError::Timeout),
             }

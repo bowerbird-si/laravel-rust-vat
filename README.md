@@ -19,50 +19,34 @@ laravel-rust-vat = { git = "https://github.com/bowerbird-si/laravel-rust-vat" }
 ```
 
 ```rust
-use std::collections::BTreeMap;
-
-use jiff::civil::date;
 use laravel_rust_vat::{
-    Countries, Period, RATE_STANDARD, Rates, RatesTable, StaticRatesClient, VatRule,
-    date_to_utc_midnight, is_eu_reverse_charge, validate_vat_number_format,
+    Countries, VatRule, is_eu_reverse_charge, parse_rates_response, parse_vat_number,
+    validate_vat_number_format, vat_prefix_to_country_code,
 };
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    // Validate EU VAT number syntax locally (synthetic unassignable VAT number).
-    let valid_nl = validate_vat_number_format("NL000000000B00");
-    let invalid_gr = validate_vat_number_format("GR000000000"); // Greece uses EL for VAT
-    assert!(valid_nl);
-    assert!(!invalid_gr);
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Validate EU VAT number syntax locally (provably unassignable synthetic VAT number).
+    assert!(validate_vat_number_format("NL000000000B00"));
+    assert!(!validate_vat_number_format("GR000000000")); // Greece uses EL for VAT
 
-    // Check EU membership and B2B reverse charge.
+    // Parse prefix, check EU membership, and run a preliminary reverse-charge check.
+    let (prefix, _number) = parse_vat_number("de000000000").ok_or("invalid VAT format")?;
+    let buyer_country = vat_prefix_to_country_code(&prefix);
     let countries = Countries::new();
-    let in_eu = countries.is_country_code_in_eu("NL");
-    let reverse_charge = is_eu_reverse_charge("NL", "DE", true);
-    assert!(in_eu);
+    assert!(countries.is_country_code_in_eu(buyer_country));
+    let reverse_charge = is_eu_reverse_charge("NL", buyer_country, true);
     assert!(reverse_charge);
 
-    // Look up a historical VAT rate using an offline static rates table.
-    let mut table = RatesTable::new();
-    table.insert(
-        "NL".to_owned(),
-        vec![Period::from_date(
-            date(2019, 1, 1),
-            BTreeMap::from([("standard".to_owned(), 21.0), ("reduced".to_owned(), 9.0)]),
-        )?],
-    );
-    let rates = Rates::builder()
-        .client(StaticRatesClient::with_table(table))
-        .build();
-    let nl_standard = rates
-        .get_rate_for_country_on_date("NL", date_to_utc_midnight(date(2025, 1, 1))?, RATE_STANDARD)
-        .await?;
+    // Parse an offline VAT rates payload and inspect the standard rate.
+    let payload = br#"{"items":{"NL":[{"effective_from":"2019-01-01","rates":{"standard":21.0,"reduced":9.0}}]}}"#;
+    let table = parse_rates_response(payload)?;
+    let nl_standard = table["NL"][0].rate("standard")?;
     assert_eq!(nl_standard, 21.0);
 
     // Build a Laravel validation rule for EU VAT numbers.
     let _rule = VatRule::new().countries(["NL", "DE"]);
 
-    println!("NL standard rate: {nl_standard}% (reverse charge NL->DE: {reverse_charge})");
+    println!("NL standard rate: {nl_standard}% (reverse charge NL->{buyer_country}: {reverse_charge})");
     Ok(())
 }
 ```
@@ -88,8 +72,10 @@ Every ability is listed in [`parity.toml`](https://github.com/bowerbird-si/larav
 
 - **`countries.immutable`:** `Countries` is a read-only zero-sized type in Rust, so mutation is prevented at compile time rather than throwing an exception at runtime on `offsetSet` / `offsetUnset`.
 - **`validator.vat_format_trailing_newline`:** Rust rejects trailing newlines in VAT numbers; PHP's PCRE `$` anchor without the `D` modifier accepts a trailing `\n`.
-- **`geolocation.ip_validation`:** Rust validates IP address syntax before issuing outbound geolocation HTTP requests to prevent path and query injection; PHP interpolates any non-empty string into the URL.
-- **No runtime WSDL fetch:** `HttpViesClient` posts a static SOAP 1.1 envelope directly to the EC VIES endpoint with bounded response sizes and no DTD/entity expansion, rather than fetching and disk-caching `checkVatService.wsdl` at runtime.
+- **`geolocation.ip_validation`:** Rust parses inputs as `std::net::IpAddr` before issuing outbound geolocation requests (preventing path and query injection where PHP's `IP2Country` interpolates raw input into the query string and `IP2C` URL-encodes arbitrary non-empty strings). Rust also rejects `"ZZ"` on `IP2Country` (PHP returns `"ZZ"`) and requires `status == "1"` on `IP2C`.
+- **No runtime WSDL fetch and strict VIES SOAP checks:** `HttpViesClient` posts a static SOAP 1.1 envelope directly to the EC VIES endpoint with namespace-aware XML parsing (`roxmltree`, DTD/XXE rejected), enforces that returned `countryCode` and `vatNumber` match the requested VAT number, and accepts `xsd:boolean` (`"true"`, `"false"`, `"1"`, `"0"`).
+- **UTC midnight for daily rate lookups:** `Rates::get_rate_for_country` resolves today's date at `00:00:00Z` (UTC); PHP's `new DateTimeImmutable('today')` uses the process's local timezone midnight.
+- **Stricter VAT rates JSON validation:** Rust requires a non-empty rates table and finite rate percentages in `0.0..=100.0` (enforced on remote fetches and cache reads); PHP accepts empty `items` arrays and out-of-range numbers such as `101`.
 
 ## Installation and configuration
 
@@ -105,7 +91,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-vat/blob/main/docs/
 <!-- /kit:compatibility -->
 
 <!-- kit:counts -->
-22 tests · 234 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
+28 tests · 234 PHP fixtures · 4 fuzz targets (counted by `kit readme`)
 <!-- /kit:counts -->
 
 <!-- kit:related -->
@@ -118,7 +104,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-vat/blob/main/docs/
 
 Issues and pull requests are welcome, of any size: bug reports, failing test cases, docs fixes, new
 features. Contributions written with AI coding agents are welcome too; please say what you checked. Run
-`scripts/kit ci` before opening a pull request, and see [CONTRIBUTING.md](CONTRIBUTING.md). If you aren't
+`scripts/kit ci` before opening a pull request, and see [CONTRIBUTING.md](https://github.com/bowerbird-si/laravel-rust-vat/blob/main/CONTRIBUTING.md). If you aren't
 sure, open an issue first.
 
 ## Credits

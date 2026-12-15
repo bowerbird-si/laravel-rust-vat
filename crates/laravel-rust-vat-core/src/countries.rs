@@ -375,15 +375,46 @@ impl IntoIterator for &Countries {
     }
 }
 
-/// Determines whether an EU B2B intra-community supply is eligible for VAT reverse charge.
+/// The 27 EU member states within the EU VAT Directive 2006/112/EC general territorial scope.
 ///
-/// Under EU VAT Directive 2006/112/EC (Article 196), reverse charge applies to cross-border
-/// B2B supplies when:
-/// - both `seller_country` and `buyer_country` are in the EU VAT area (per [`Countries::is_country_code_in_eu`]),
+/// Excludes territories excluded from the EU VAT area (`AX`, `GF`, `GP`, `MQ`, `RE`, `YT`)
+/// and Northern Ireland (`XI`, which applies to goods only under the Windsor Framework).
+const EU_VAT_DIRECTIVE_MEMBER_STATES: &[&str] = &[
+    "AT", "BE", "BG", "CY", "CZ", "DE", "DK", "EE", "ES", "FI", "FR", "GR", "HR", "HU", "IE", "IT", "LT",
+    "LU", "LV", "MT", "NL", "PL", "PT", "RO", "SE", "SI", "SK",
+];
+
+/// Maps a 2-letter VIES VAT prefix (`EL` for Greece, or standard ISO code) to its ISO-3166-1-alpha2
+/// country code (`GR` for Greece).
+///
+/// ```
+/// use laravel_rust_vat_core::vat_prefix_to_country_code;
+///
+/// assert_eq!(vat_prefix_to_country_code("EL"), "GR");
+/// assert_eq!(vat_prefix_to_country_code("NL"), "NL");
+/// ```
+#[must_use]
+pub fn vat_prefix_to_country_code(prefix: &str) -> &str {
+    match prefix {
+        "EL" => "GR",
+        other => other,
+    }
+}
+
+/// Preliminary check for whether a cross-border B2B supply between two EU member states may
+/// qualify for intra-community VAT reverse charge.
+///
+/// Checks that:
+/// - both `seller_country` and `buyer_country` are among the 27 EU member states inside the
+///   EU VAT Directive 2006/112/EC general territorial scope (excluding `AX`, `GF`, `GP`, `MQ`,
+///   `RE`, `YT`, and `XI` which applies to intra-EU goods trade only under the Windsor Framework),
 /// - `seller_country` and `buyer_country` differ, and
-/// - `has_valid_buyer_vat` is `true` (the buyer's VAT number has been validated).
+/// - `has_valid_buyer_vat` is `true` (the caller must verify that the VAT number is valid and
+///   belongs to `buyer_country`, using [`vat_prefix_to_country_code`]).
 ///
-/// Country codes are case-sensitive uppercase ISO-3166-1-alpha2 codes (plus `XI`).
+/// This is a preliminary country-and-flag check only; applications must still verify supply type,
+/// place-of-supply rules, and buyer establishment. Note that [`Countries::is_country_code_in_eu`]
+/// matches upstream PHP `ibericode/vat`'s broader 34-code list.
 ///
 /// ```
 /// use laravel_rust_vat_core::is_eu_reverse_charge;
@@ -392,12 +423,13 @@ impl IntoIterator for &Countries {
 /// assert!(!is_eu_reverse_charge("NL", "DE", false));
 /// assert!(!is_eu_reverse_charge("NL", "NL", true));
 /// assert!(!is_eu_reverse_charge("NL", "US", true));
+/// assert!(!is_eu_reverse_charge("NL", "AX", true));
 /// ```
 #[must_use]
 pub fn is_eu_reverse_charge(seller_country: &str, buyer_country: &str, has_valid_buyer_vat: bool) -> bool {
     if !has_valid_buyer_vat || seller_country == buyer_country {
         return false;
     }
-    let countries = Countries::new();
-    countries.is_country_code_in_eu(seller_country) && countries.is_country_code_in_eu(buyer_country)
+    EU_VAT_DIRECTIVE_MEMBER_STATES.contains(&seller_country)
+        && EU_VAT_DIRECTIVE_MEMBER_STATES.contains(&buyer_country)
 }

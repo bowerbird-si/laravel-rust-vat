@@ -19,11 +19,11 @@ jiff.workspace = true
 laravel-rust.workspace = true
 laravel-rust-vat-core = { version = "0.1.0", path = "../laravel-rust-vat-core" }
 serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile = "3"
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 

@@ -5,6 +5,23 @@
 
 use thiserror::Error;
 
+/// Maximum byte length for untrusted remote or caller text embedded into public error messages.
+pub(crate) const MAX_ERROR_DETAIL_BYTES: usize = 128;
+
+/// Sanitizes and bounds untrusted text so `Display` output stays single-line and log-safe.
+pub(crate) fn sanitize_error_detail(raw: &str) -> String {
+    let mut out = String::new();
+    for ch in raw.chars() {
+        let safe = if ch.is_control() { ' ' } else { ch };
+        if out.len() + safe.len_utf8() > MAX_ERROR_DETAIL_BYTES {
+            out.push_str("...");
+            break;
+        }
+        out.push(safe);
+    }
+    out.trim().to_owned()
+}
+
 /// Top-level error returned by VAT country, rate, and geolocation operations.
 ///
 /// PHP equivalent: `Ibericode\Vat\Exception`.
@@ -56,7 +73,7 @@ pub enum ClientError {
     Http {
         /// HTTP status code if a response was received.
         status: Option<u16>,
-        /// Safe diagnostic description.
+        /// Bounded, single-line diagnostic description.
         message: String,
     },
 
@@ -95,9 +112,9 @@ pub enum ViesError {
     /// Callers should retry with backoff rather than marking the VAT number as invalid or valid.
     #[error("VIES service unavailable ({code:?}): {message}")]
     ServiceUnavailable {
-        /// Optional SOAP fault code or HTTP status marker.
+        /// Optional bounded SOAP fault code or HTTP status marker.
         code: Option<String>,
-        /// Fault description.
+        /// Bounded, single-line fault description.
         message: String,
     },
 
@@ -106,14 +123,14 @@ pub enum ViesError {
     /// PHP equivalent: `Ibericode\Vat\Vies\ViesException`.
     #[error("VIES fault ({code:?}): {message}")]
     Fault {
-        /// Optional SOAP fault code.
+        /// Optional bounded SOAP fault code.
         code: Option<String>,
-        /// Fault description.
+        /// Bounded, single-line fault description.
         message: String,
     },
 
     /// The VIES response XML was malformed, contained forbidden DTD/entity constructs,
-    /// or omitted a valid `<valid>` boolean element.
+    /// mismatched the requested VAT identity, or omitted a valid `<valid>` boolean element.
     #[error("malformed VIES response: {0}")]
     MalformedResponse(String),
 
@@ -126,7 +143,7 @@ pub enum ViesError {
     Http {
         /// HTTP status code if received.
         status: Option<u16>,
-        /// Safe diagnostic description.
+        /// Bounded, single-line diagnostic description.
         message: String,
     },
 

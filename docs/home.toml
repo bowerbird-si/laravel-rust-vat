@@ -1,5 +1,5 @@
 tagline = "Rust port of ibericode/vat: EU VAT number validation, VIES verification, cached VAT rates, and country helpers."
-lead = "Validates EU VAT syntax across all 29 member-state formats, verifies registration against the European Commission VIES SOAP service with fail-closed error handling and XXE-safe XML parsing, caches EU VAT rates by date in Laravel's cache or on disk with stale fallback, and includes ISO country, reverse-charge, and IP geolocation helpers. Verified against 234 PHP-generated fixtures."
+lead = "Validates EU VAT syntax across all 29 EU/VIES VAT prefixes, verifies registration against the European Commission VIES SOAP service with fail-closed error handling and namespace-aware XXE-safe XML parsing, caches EU VAT rates by date in Laravel's cache or on disk with bounded stale fallback, and includes ISO country, preliminary reverse-charge, and IP geolocation helpers. Verified against 234 PHP-generated fixtures."
 install = "cargo add --git https://github.com/bowerbird-si/laravel-rust-vat laravel-rust-vat"
 
 [[feature]]
@@ -20,7 +20,7 @@ text = "Attach VatRule to request validation for format or live VIES checks, and
 
 [[feature]]
 title = "Countries, reverse charge, and IP"
-text = "Ships the 250-entry ISO-3166-1-alpha2 table, 34 EU VAT territory codes, EU B2B reverse-charge helper, public IP validation, and ip2c.org geolocation."
+text = "Ships 249 ISO-3166-1-alpha2 codes plus XI (250 total), the 34-code upstream EU list, a preliminary EU B2B reverse-charge helper, public IP validation, and ip2c.org geolocation."
 
 [[feature]]
 title = "Verified against 234 PHP fixtures"

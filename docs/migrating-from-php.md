@@ -54,9 +54,10 @@ async fn check() -> Result<(), Box<dyn std::error::Error>> {
         let _valid = validator.validate_vat_number("NL000000000B00").await?;
     }
 
+    // Always store file caches in a private, application-owned directory — never in world-writable /tmp.
     let rates = Rates::builder()
         .client(HttpRatesClient::builder().build()?)
-        .file_cache("/tmp/vat-rates.json")
+        .file_cache("/var/cache/myapp/vat-rates.json")
         .build();
     let _rate = rates
         .get_rate_for_country_on_date("NL", date_to_utc_midnight(date(2018, 1, 1))?, "reduced")
@@ -69,8 +70,10 @@ async fn check() -> Result<(), Box<dyn std::error::Error>> {
 
 1. **Read-only `Countries` (`countries.immutable`):** PHP implements `ArrayAccess` and throws `Ibericode\Vat\Exception` when callers assign or unset keys. In Rust, `Countries` is an immutable zero-sized type so mutation is impossible at compile time.
 2. **Trailing newlines rejected (`validator.vat_format_trailing_newline`):** PHP's `preg_match('/^...$/', ...)` without the `D` modifier accepts a trailing `\n` after an otherwise valid VAT number. Rust rejects trailing newlines and all control characters. Trim input explicitly if your callers may include line endings.
-3. **IP syntax validated before geolocation HTTP calls (`geolocation.ip_validation`):** PHP passes any non-empty string into the `ip2c.org` / `ip2country.info` URL. Rust parses the input as an `IpAddr` first and returns `Ok(None)` without issuing an HTTP request when the string is not a valid IP address.
-4. **No runtime WSDL fetch:** `HttpViesClient` posts a static SOAP 1.1 envelope directly to the EC VIES endpoint rather than fetching and disk-caching `checkVatService.wsdl` via `ext-soap`.
+3. **IP syntax validated and responses strictly checked (`geolocation.ip_validation`):** PHP's `IP2Country` interpolates any non-empty string directly into the query string and `IP2C` URL-encodes arbitrary strings. Rust parses the input as an `IpAddr` first and returns `Ok(None)` without issuing an HTTP request when the string is not a valid IP address. Rust also requires `status == "1"` from `IP2C` and maps `"ZZ"` to `Ok(None)` on `IP2Country` (where PHP returns `"ZZ"`).
+4. **No runtime WSDL fetch and strict VIES SOAP checks:** `HttpViesClient` posts a static SOAP 1.1 envelope directly to the EC VIES endpoint rather than fetching and disk-caching `checkVatService.wsdl` via `ext-soap`. Responses are parsed with namespace-aware XML validation (`roxmltree`, DTD/XXE rejected), and returned `countryCode` and `vatNumber` must match the requested VAT number.
+5. **UTC midnight for `get_rate_for_country`:** Rust evaluates "today" at `00:00:00Z` (UTC); PHP's `new DateTimeImmutable('today')` uses the process's local timezone midnight.
+6. **Stricter VAT rates JSON validation:** Rust requires a non-empty rates table and finite rate percentages in `0.0..=100.0` across both remote responses and cache reads; PHP accepts empty `items` arrays and values outside `0..=100`.
 
 ## Common migration traps
 

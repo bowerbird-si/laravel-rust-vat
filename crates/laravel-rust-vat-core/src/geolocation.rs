@@ -25,7 +25,7 @@ pub const DEFAULT_GEOLOCATION_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default geolocation response byte cap (16 KiB).
 pub const DEFAULT_GEOLOCATION_MAX_BYTES: usize = 16 * 1024;
 
-/// Default maximum HTTP redirects for geolocation requests (3, matching PHP).
+/// Default maximum same-origin HTTPS redirects for geolocation requests (3, matching PHP).
 pub const DEFAULT_GEOLOCATION_MAX_REDIRECTS: usize = 3;
 
 /// Supported IP geolocation providers.
@@ -89,8 +89,8 @@ impl<T: GeolocatorClient + ?Sized> GeolocatorClient for Arc<T> {
 
 /// Parses an `ip2c.org` semicolon-delimited response body (for example `"1;US;USA;United States"`).
 ///
-/// Returns `None` on empty responses, fewer than 2 fields, `"ZZ"` (unknown), or any country
-/// code that is not 2 uppercase ASCII letters.
+/// Requires status code `"1"` (found in ip2c.org's protocol) and a 2-letter uppercase ASCII
+/// country code other than `"ZZ"`.
 ///
 /// PHP equivalent: response parsing inside `Geolocation\IP2C::locateIpAddress()`.
 #[must_use]
@@ -100,7 +100,10 @@ pub fn parse_ip2c_response(body: &str) -> Option<String> {
         return None;
     }
     let mut parts = trimmed.split(';');
-    let _status = parts.next()?;
+    let status = parts.next()?;
+    if status != "1" {
+        return None;
+    }
     let code = parts.next()?;
     validate_returned_country_code(code)
 }
@@ -167,12 +170,16 @@ fn build_geo_http_client(
     }
 
     let max_redirects = DEFAULT_GEOLOCATION_MAX_REDIRECTS;
+    let expected_origin = parsed.origin();
     let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
         if attempt.previous().len() >= max_redirects {
             return attempt.error("too many redirects");
         }
         if !allow_insecure_http && attempt.url().scheme() != "https" {
             return attempt.error("redirect to non-https URL rejected");
+        }
+        if attempt.url().origin() != expected_origin {
+            return attempt.error("cross-origin redirect rejected");
         }
         attempt.follow()
     });
@@ -249,7 +256,7 @@ impl GeolocatorClient for HttpIp2cClient {
                 Ok(resp) => resp,
                 Err(_) => return Ok(None),
             };
-            if response.status().as_u16() >= 400 {
+            if !response.status().is_success() {
                 return Ok(None);
             }
             let body = read_bounded_client_body(response, self.max_response_bytes).await?;
@@ -324,7 +331,7 @@ impl GeolocatorClient for HttpIp2CountryClient {
                 Ok(resp) => resp,
                 Err(_) => return Ok(None),
             };
-            if response.status().as_u16() >= 400 {
+            if !response.status().is_success() {
                 return Ok(None);
             }
             let body = read_bounded_client_body(response, self.max_response_bytes).await?;
@@ -337,12 +344,15 @@ impl GeolocatorClient for HttpIp2CountryClient {
 ///
 /// PHP equivalent: `Ibericode\Vat\Geolocator`.
 pub struct Geolocator {
+    service: Option<GeolocationService>,
     client: Arc<dyn GeolocatorClient>,
 }
 
 impl std::fmt::Debug for Geolocator {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Geolocator").finish_non_exhaustive()
+        f.debug_struct("Geolocator")
+            .field("service", &self.service)
+            .finish_non_exhaustive()
     }
 }
 
@@ -381,15 +391,25 @@ impl Geolocator {
             GeolocationService::Ip2c => Arc::new(HttpIp2cClient::new()?),
             GeolocationService::Ip2Country => Arc::new(HttpIp2CountryClient::new()?),
         };
-        Ok(Self { client })
+        Ok(Self {
+            service: Some(service),
+            client,
+        })
     }
 
     /// Creates a [`Geolocator`] backed by a custom [`GeolocatorClient`].
     #[must_use]
     pub fn with_client(client: impl GeolocatorClient + 'static) -> Self {
         Self {
+            service: None,
             client: Arc::new(client),
         }
+    }
+
+    /// Returns the selected built-in [`GeolocationService`], or `None` for custom clients.
+    #[must_use]
+    pub const fn service(&self) -> Option<GeolocationService> {
+        self.service
     }
 
     /// Resolves `ip_address` to an uppercase ISO-3166-1-alpha2 country code, or `Ok(None)`.

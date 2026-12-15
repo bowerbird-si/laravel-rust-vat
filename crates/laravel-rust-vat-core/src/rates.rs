@@ -7,6 +7,8 @@
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -19,6 +21,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
 use url::Url;
 
+use crate::error::sanitize_error_detail;
 use crate::{BoxFuture, ClientError, VatError};
 
 /// Standard VAT rate level key (`"standard"`).
@@ -41,7 +44,7 @@ pub const DEFAULT_RATES_TIMEOUT: Duration = Duration::from_secs(10);
 /// Default maximum response/cache size in bytes (2 MiB).
 pub const DEFAULT_RATES_MAX_BYTES: usize = 2 * 1024 * 1024;
 
-/// Maximum HTTP redirects followed when fetching VAT rates (matching PHP `CURLOPT_MAXREDIRS => 3`).
+/// Maximum same-origin HTTPS redirects followed when fetching VAT rates.
 pub const DEFAULT_RATES_MAX_REDIRECTS: usize = 3;
 
 /// Map of uppercase country code to its VAT rate periods.
@@ -148,7 +151,6 @@ pub fn parse_effective_from(raw: &str) -> Result<Timestamp, ClientError> {
         return Ok(ts);
     }
 
-    // Try YYYY-MM-DD or YYYY/MM/DD
     let normalized = if trimmed.len() == 10 && trimmed.as_bytes().get(4) == Some(&b'/') {
         trimmed.replace('/', "-")
     } else {
@@ -156,11 +158,13 @@ pub fn parse_effective_from(raw: &str) -> Result<Timestamp, ClientError> {
     };
 
     if let Ok(date) = Date::from_str(&normalized) {
-        return date_to_utc_midnight(date).map_err(|err| ClientError::MalformedResponse(err.to_string()));
+        return date_to_utc_midnight(date)
+            .map_err(|err| ClientError::MalformedResponse(sanitize_error_detail(&err.to_string())));
     }
 
     Err(ClientError::MalformedResponse(format!(
-        "invalid effective_from timestamp: {trimmed}"
+        "invalid effective_from timestamp: {}",
+        sanitize_error_detail(trimmed)
     )))
 }
 
@@ -184,6 +188,47 @@ pub fn sort_periods_descending(table: &mut RatesTable) {
     for periods in table.values_mut() {
         periods.sort_by_key(|a| std::cmp::Reverse(a.effective_from));
     }
+}
+
+/// Validates semantic invariants on a deserialized [`RatesTable`].
+///
+/// Ensures country keys are `1..=8` ASCII characters, rate level keys are non-empty ASCII, and
+/// every rate percentage is finite and within `0.0..=100.0`.
+///
+/// # Errors
+///
+/// Returns [`ClientError::MalformedResponse`] if any entry violates these invariants.
+pub fn validate_rates_table(table: &RatesTable) -> Result<(), ClientError> {
+    if table.is_empty() {
+        return Err(ClientError::MalformedResponse(
+            "VAT rates table cannot be empty".to_owned(),
+        ));
+    }
+    for (country, periods) in table {
+        if country.is_empty() || country.len() > 8 || !country.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(ClientError::MalformedResponse(format!(
+                "invalid country key {}",
+                sanitize_error_detail(country)
+            )));
+        }
+        for period in periods {
+            for (level, rate) in &period.rates {
+                if level.is_empty() || level.len() > 64 || !level.is_ascii() {
+                    return Err(ClientError::MalformedResponse(format!(
+                        "invalid rate level for country {}",
+                        sanitize_error_detail(country)
+                    )));
+                }
+                if !rate.is_finite() || !(0.0..=100.0).contains(rate) {
+                    return Err(ClientError::MalformedResponse(format!(
+                        "out-of-range rate for country {}",
+                        sanitize_error_detail(country)
+                    )));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Parses an upstream `vat-rates.json` HTTP response body (`{"items": { ... }}`).
@@ -215,7 +260,7 @@ pub fn parse_rates_response_with_limit(body: &[u8], max_bytes: usize) -> Result<
     }
 
     let root: serde_json::Value = serde_json::from_slice(body)
-        .map_err(|err| ClientError::MalformedResponse(format!("invalid JSON: {err}")))?;
+        .map_err(|_| ClientError::MalformedResponse("invalid JSON response".to_owned()))?;
 
     let items = root
         .as_object()
@@ -225,20 +270,24 @@ pub fn parse_rates_response_with_limit(body: &[u8], max_bytes: usize) -> Result<
             ClientError::MalformedResponse("Malformed response from VAT rates service.".to_owned())
         })?;
 
-    parse_country_map(items)
+    let table = parse_country_map(items)?;
+    validate_rates_table(&table)?;
+    Ok(table)
 }
 
 fn parse_country_map(items: &serde_json::Map<String, serde_json::Value>) -> Result<RatesTable, ClientError> {
     let mut table = RatesTable::new();
     for (country, periods_val) in items {
-        if country.is_empty() || country.len() > 8 || !country.is_ascii() {
+        if country.is_empty() || country.len() > 8 || !country.bytes().all(|b| b.is_ascii_alphanumeric()) {
             return Err(ClientError::MalformedResponse(format!(
-                "invalid country key {country}"
+                "invalid country key {}",
+                sanitize_error_detail(country)
             )));
         }
         let Some(periods_arr) = periods_val.as_array() else {
             return Err(ClientError::MalformedResponse(format!(
-                "Malformed periods for country {country}."
+                "Malformed periods for country {}.",
+                sanitize_error_detail(country)
             )));
         };
 
@@ -246,7 +295,8 @@ fn parse_country_map(items: &serde_json::Map<String, serde_json::Value>) -> Resu
         for period_val in periods_arr {
             let Some(period_obj) = period_val.as_object() else {
                 return Err(ClientError::MalformedResponse(format!(
-                    "Malformed period entry for country {country}."
+                    "Malformed period entry for country {}.",
+                    sanitize_error_detail(country)
                 )));
             };
             let Some(effective_raw) = period_obj
@@ -254,26 +304,36 @@ fn parse_country_map(items: &serde_json::Map<String, serde_json::Value>) -> Resu
                 .and_then(serde_json::Value::as_str)
             else {
                 return Err(ClientError::MalformedResponse(format!(
-                    "Malformed period entry for country {country}."
+                    "Malformed period entry for country {}.",
+                    sanitize_error_detail(country)
                 )));
             };
             let Some(rates_obj) = period_obj.get("rates").and_then(serde_json::Value::as_object) else {
                 return Err(ClientError::MalformedResponse(format!(
-                    "Malformed period entry for country {country}."
+                    "Malformed period entry for country {}.",
+                    sanitize_error_detail(country)
                 )));
             };
 
             let effective_from = parse_effective_from(effective_raw)?;
             let mut rates_map = BTreeMap::new();
             for (level, rate_val) in rates_obj {
+                if level.is_empty() || level.len() > 64 || !level.is_ascii() {
+                    return Err(ClientError::MalformedResponse(format!(
+                        "invalid rate level for country {}",
+                        sanitize_error_detail(country)
+                    )));
+                }
                 let Some(rate) = rate_val.as_f64() else {
                     return Err(ClientError::MalformedResponse(format!(
-                        "non-numeric rate for country {country} level {level}"
+                        "non-numeric rate for country {}",
+                        sanitize_error_detail(country)
                     )));
                 };
                 if !rate.is_finite() || !(0.0..=100.0).contains(&rate) {
                     return Err(ClientError::MalformedResponse(format!(
-                        "out-of-range rate {rate} for country {country} level {level}"
+                        "out-of-range rate for country {}",
+                        sanitize_error_detail(country)
                     )));
                 }
                 rates_map.insert(level.clone(), rate);
@@ -289,7 +349,7 @@ fn parse_country_map(items: &serde_json::Map<String, serde_json::Value>) -> Resu
 
 /// Parses the local JSON cache format written by [`FileRatesStore`] and PHP `Rates`.
 ///
-/// Returns `None` if the bytes are empty, oversized, corrupt, or structurally invalid
+/// Returns `None` if the bytes are empty, oversized, corrupt, or fail semantic validation
 /// (matching PHP's "unreadable cache is treated as missing" rule).
 #[must_use]
 pub fn parse_cache_json(body: &[u8]) -> Option<RatesTable> {
@@ -299,6 +359,7 @@ pub fn parse_cache_json(body: &[u8]) -> Option<RatesTable> {
     let root: serde_json::Value = serde_json::from_slice(body).ok()?;
     let map = root.as_object()?;
     let mut table = parse_country_map(map).ok()?;
+    validate_rates_table(&table).ok()?;
     sort_periods_descending(&mut table);
     Some(table)
 }
@@ -405,7 +466,7 @@ impl HttpRatesClientBuilder {
         self
     }
 
-    /// Sets the maximum number of HTTP redirects to follow (default 3).
+    /// Sets the maximum number of same-origin redirects to follow (default 3).
     #[must_use]
     pub const fn max_redirects(mut self, max_redirects: usize) -> Self {
         self.max_redirects = max_redirects;
@@ -451,12 +512,16 @@ impl HttpRatesClientBuilder {
 
         let max_redirects = self.max_redirects;
         let allow_http = self.allow_insecure_http;
+        let expected_origin = parsed.origin();
         let redirect_policy = reqwest::redirect::Policy::custom(move |attempt| {
             if attempt.previous().len() >= max_redirects {
                 return attempt.error("too many redirects");
             }
             if !allow_http && attempt.url().scheme() != "https" {
                 return attempt.error("redirect to non-https URL rejected");
+            }
+            if attempt.url().origin() != expected_origin {
+                return attempt.error("cross-origin redirect rejected");
             }
             attempt.follow()
         });
@@ -515,7 +580,7 @@ impl RatesClient for HttpRatesClient {
             })?;
 
             let status = response.status();
-            if status.as_u16() >= 400 {
+            if !status.is_success() {
                 return Err(ClientError::Http {
                     status: Some(status.as_u16()),
                     message: format!("VAT rates service returned HTTP {}", status.as_u16()),
@@ -582,6 +647,20 @@ impl StaticRatesClient {
         }
     }
 
+    /// Switches this client's outcome dynamically (useful for testing outage recovery).
+    pub fn set_table(&self, table: RatesTable) {
+        if let Ok(mut guard) = self.outcome.lock() {
+            *guard = Ok(table);
+        }
+    }
+
+    /// Switches this client to fail with `message`.
+    pub fn set_failing(&self, message: impl Into<String>) {
+        if let Ok(mut guard) = self.outcome.lock() {
+            *guard = Err(message.into());
+        }
+    }
+
     /// Returns how many times `fetch()` has been called.
     #[must_use]
     pub fn call_count(&self) -> u64 {
@@ -601,7 +680,7 @@ impl RatesClient for StaticRatesClient {
                 Ok(table) => Ok(table.clone()),
                 Err(msg) => Err(ClientError::Http {
                     status: None,
-                    message: msg.clone(),
+                    message: sanitize_error_detail(msg),
                 }),
             }
         })
@@ -718,9 +797,11 @@ impl RatesStore for MemoryRatesStore {
 
 /// File-backed JSON [`RatesStore`] matching PHP `Rates`'s atomic file cache.
 ///
-/// Reads up to [`DEFAULT_RATES_MAX_BYTES`], treats unreadable or corrupt files as missing,
-/// and writes updates via an exclusively created temporary file in the same directory followed
-/// by an atomic rename.
+/// Store cache files inside a private, application-owned directory (never a world-writable
+/// directory such as `/tmp`). Reads refuse symlinks, verify the opened handle's file type and
+/// modification timestamp, bound reads to [`DEFAULT_RATES_MAX_BYTES`], and treat corrupt files as
+/// missing. Writes create a `0600` temporary file exclusively (`create_new`) in the same directory
+/// and atomically rename it into place.
 #[derive(Debug, Clone)]
 pub struct FileRatesStore {
     path: PathBuf,
@@ -730,7 +811,7 @@ pub struct FileRatesStore {
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 impl FileRatesStore {
-    /// Creates a file store pointing at `path`.
+    /// Creates a file store pointing at `path` inside a private application-owned directory.
     #[must_use]
     pub fn new(path: impl Into<PathBuf>) -> Self {
         Self {
@@ -746,14 +827,19 @@ impl FileRatesStore {
     }
 
     fn load_sync(&self) -> Option<CachedRates> {
-        let meta = fs::metadata(&self.path).ok()?;
-        if !meta.is_file() {
+        let link_meta = fs::symlink_metadata(&self.path).ok()?;
+        if link_meta.file_type().is_symlink() || !link_meta.is_file() {
             return None;
         }
-        let modified = meta.modified().ok()?;
-        let fetched_at = system_time_to_timestamp(modified)?;
 
         let file = File::open(&self.path).ok()?;
+        let handle_meta = file.metadata().ok()?;
+        if !handle_meta.is_file() {
+            return None;
+        }
+        let modified = handle_meta.modified().ok()?;
+        let fetched_at = system_time_to_timestamp(modified)?;
+
         let mut buf = Vec::new();
         let limit = (self.max_bytes as u64).saturating_add(1);
         file.take(limit).read_to_end(&mut buf).ok()?;
@@ -787,7 +873,11 @@ impl FileRatesStore {
         for _ in 0..16 {
             let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
             let tmp_path = parent.join(format!("{file_name}.{pid}.{nanos}.{seq}.tmp"));
-            match OpenOptions::new().write(true).create_new(true).open(&tmp_path) {
+            let mut opts = OpenOptions::new();
+            opts.write(true).create_new(true);
+            #[cfg(unix)]
+            opts.mode(0o600);
+            match opts.open(&tmp_path) {
                 Ok(file) => {
                     created = Some((tmp_path, file));
                     break;
@@ -868,8 +958,15 @@ impl Clock for FixedClock {
     }
 }
 
+struct MemoryCache {
+    table: RatesTable,
+    fetched_at: Timestamp,
+    stale: bool,
+    last_attempt_at: Timestamp,
+}
+
 /// Resolves EU member-state VAT rates by country, date, and rate level, with caching and
-/// stale-cache fallback on remote outages.
+/// bounded stale-cache fallback on remote outages.
 ///
 /// PHP equivalent: `Ibericode\Vat\Rates`.
 ///
@@ -904,13 +1001,15 @@ pub struct Rates {
     store: Arc<dyn RatesStore>,
     clock: Arc<dyn Clock>,
     refresh_interval: Duration,
-    memory: Mutex<Option<RatesTable>>,
+    stale_ttl: Option<Duration>,
+    memory: Mutex<Option<MemoryCache>>,
 }
 
 impl std::fmt::Debug for Rates {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Rates")
             .field("refresh_interval", &self.refresh_interval)
+            .field("stale_ttl", &self.stale_ttl)
             .finish_non_exhaustive()
     }
 }
@@ -921,6 +1020,7 @@ pub struct RatesBuilder {
     store: Arc<dyn RatesStore>,
     clock: Arc<dyn Clock>,
     refresh_interval: Duration,
+    stale_ttl: Option<Duration>,
 }
 
 impl Default for RatesBuilder {
@@ -938,6 +1038,7 @@ impl RatesBuilder {
             store: Arc::new(NoopRatesStore),
             clock: Arc::new(SystemClock),
             refresh_interval: DEFAULT_REFRESH_INTERVAL,
+            stale_ttl: None,
         }
     }
 
@@ -986,6 +1087,16 @@ impl RatesBuilder {
         self
     }
 
+    /// Sets the maximum age allowed when serving stale fallback rates during a remote outage.
+    ///
+    /// When `None` (default, matching PHP `Rates`), any readable cached entry may be served as
+    /// stale fallback while retrying on subsequent refresh windows.
+    #[must_use]
+    pub const fn stale_ttl(mut self, stale_ttl: Duration) -> Self {
+        self.stale_ttl = Some(stale_ttl);
+        self
+    }
+
     /// Sets a custom [`Clock`] (useful for deterministic testing).
     #[must_use]
     pub fn clock(mut self, clock: impl Clock + 'static) -> Self {
@@ -995,11 +1106,6 @@ impl RatesBuilder {
 
     /// Builds [`Rates`] using the provided client, or falls back to a default [`HttpRatesClient`]
     /// if none was configured.
-    ///
-    /// # Panics
-    ///
-    /// Does not panic. If no client was set, use [`Self::try_build`] to handle client
-    /// initialization errors without a fallback.
     #[must_use]
     pub fn build(self) -> Rates {
         let client = self
@@ -1013,6 +1119,7 @@ impl RatesBuilder {
             store: self.store,
             clock: self.clock,
             refresh_interval: self.refresh_interval,
+            stale_ttl: self.stale_ttl,
             memory: Mutex::new(None),
         }
     }
@@ -1032,6 +1139,7 @@ impl RatesBuilder {
             store: self.store,
             clock: self.clock,
             refresh_interval: self.refresh_interval,
+            stale_ttl: self.stale_ttl,
             memory: Mutex::new(None),
         })
     }
@@ -1052,7 +1160,8 @@ impl Rates {
 
     /// Returns the VAT rate for `country_code` at `level` as of today (UTC midnight).
     ///
-    /// PHP equivalent: `Rates::getRateForCountry($countryCode, $level = 'standard')`.
+    /// PHP equivalent: `Rates::getRateForCountry($countryCode, $level = 'standard')` (note: PHP
+    /// uses the local default timezone's midnight; Rust always uses UTC midnight).
     ///
     /// # Errors
     ///
@@ -1091,16 +1200,33 @@ impl Rates {
         level: &str,
     ) -> Result<f64, VatError> {
         let mut guard = self.memory.lock().await;
-        if guard.is_none() {
-            let loaded = self.load_initial().await?;
+        let now = self.clock.now();
+
+        let needs_reload = match guard.as_ref() {
+            None => true,
+            Some(entry) if entry.stale => {
+                // Retry immediately if refresh_interval is zero, or once refresh_interval has passed since last attempt.
+                self.refresh_interval.is_zero()
+                    || !is_cache_fresh(entry.last_attempt_at, now, self.refresh_interval)
+            }
+            Some(entry) => !is_cache_fresh(entry.fetched_at, now, self.refresh_interval),
+        };
+
+        if needs_reload {
+            let mem_fallback = guard
+                .as_ref()
+                .filter(|entry| is_within_stale_horizon(entry.fetched_at, now, self.stale_ttl))
+                .map(|entry| CachedRates::new(entry.table.clone(), entry.fetched_at));
+            let loaded = self.load_or_refresh(now, mem_fallback).await?;
             *guard = Some(loaded);
         }
 
-        let table = guard
+        let entry = guard
             .as_ref()
             .ok_or_else(|| VatError::Cache("rates table unexpectedly empty".to_owned()))?;
 
-        let periods = table
+        let periods = entry
+            .table
             .get(country_code)
             .ok_or_else(|| VatError::InvalidCountryCode(country_code.to_owned()))?;
 
@@ -1120,33 +1246,51 @@ impl Rates {
     ///
     /// # Errors
     ///
-    /// Returns [`VatError::Client`] if the remote fetch fails.
+    /// Returns [`VatError::Client`] if the remote fetch fails or returns invalid data.
     pub async fn refresh(&self) -> Result<(), VatError> {
         let mut fresh = self.client.fetch().await?;
+        validate_rates_table(&fresh)?;
         sort_periods_descending(&mut fresh);
         let now = self.clock.now();
         if let Err(err) = self.store.save(&fresh, now).await {
             tracing::warn!(error = %err, "vat: failed to persist refreshed rates to store");
         }
         let mut guard = self.memory.lock().await;
-        *guard = Some(fresh);
+        *guard = Some(MemoryCache {
+            table: fresh,
+            fetched_at: now,
+            stale: false,
+            last_attempt_at: now,
+        });
         Ok(())
     }
 
-    async fn load_initial(&self) -> Result<RatesTable, VatError> {
-        let now = self.clock.now();
-        let mut stale_fallback: Option<RatesTable> = None;
-
+    async fn load_or_refresh(
+        &self,
+        now: Timestamp,
+        mut stale_fallback: Option<CachedRates>,
+    ) -> Result<MemoryCache, VatError> {
         match self.store.load().await {
-            Ok(Some(mut cached)) if !cached.table.is_empty() => {
-                sort_periods_descending(&mut cached.table);
-                let is_fresh = is_cache_fresh(cached.fetched_at, now, self.refresh_interval);
-                if is_fresh {
-                    return Ok(cached.table);
+            Ok(Some(mut cached)) => match validate_rates_table(&cached.table) {
+                Ok(()) => {
+                    sort_periods_descending(&mut cached.table);
+                    if is_cache_fresh(cached.fetched_at, now, self.refresh_interval) {
+                        return Ok(MemoryCache {
+                            table: cached.table,
+                            fetched_at: cached.fetched_at,
+                            stale: false,
+                            last_attempt_at: now,
+                        });
+                    }
+                    if is_within_stale_horizon(cached.fetched_at, now, self.stale_ttl) {
+                        stale_fallback = Some(cached);
+                    }
                 }
-                stale_fallback = Some(cached.table);
-            }
-            Ok(_) => {}
+                Err(_) => {
+                    tracing::warn!("vat: cached rates failed semantic validation; treating as miss");
+                }
+            },
+            Ok(None) => {}
             Err(err) => {
                 tracing::warn!(error = %err, "vat: cache store load failed; treating as cache miss");
             }
@@ -1154,16 +1298,28 @@ impl Rates {
 
         match self.client.fetch().await {
             Ok(mut fresh) => {
+                validate_rates_table(&fresh)?;
                 sort_periods_descending(&mut fresh);
                 if let Err(err) = self.store.save(&fresh, now).await {
                     tracing::warn!(error = %err, "vat: failed to save fetched rates to store");
                 }
-                Ok(fresh)
+                Ok(MemoryCache {
+                    table: fresh,
+                    fetched_at: now,
+                    stale: false,
+                    last_attempt_at: now,
+                })
             }
             Err(err) => {
-                if let Some(stale) = stale_fallback {
+                if let Some(mut stale) = stale_fallback {
+                    sort_periods_descending(&mut stale.table);
                     tracing::warn!("vat: remote rates fetch failed; serving stale cached rates");
-                    Ok(stale)
+                    Ok(MemoryCache {
+                        table: stale.table,
+                        fetched_at: stale.fetched_at,
+                        stale: true,
+                        last_attempt_at: now,
+                    })
                 } else {
                     Err(VatError::Client(err))
                 }
@@ -1182,4 +1338,18 @@ fn is_cache_fresh(fetched_at: Timestamp, now: Timestamp, refresh_interval: Durat
     };
     let elapsed: Duration = elapsed;
     elapsed < refresh_interval
+}
+
+fn is_within_stale_horizon(fetched_at: Timestamp, now: Timestamp, stale_ttl: Option<Duration>) -> bool {
+    let Some(limit) = stale_ttl else {
+        return true;
+    };
+    if limit.is_zero() {
+        return false;
+    }
+    let Ok(elapsed) = now.duration_since(fetched_at).try_into() else {
+        return true;
+    };
+    let elapsed: Duration = elapsed;
+    elapsed < limit
 }

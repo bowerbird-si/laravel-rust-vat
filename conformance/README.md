@@ -20,10 +20,15 @@ real company:
   or `XIAA000` (outside HMRC's `GD001-GD499` and `HA500-HA999` government/health authority ranges).
 - Invalid-format cases fail structural length/prefix checks or use non-VAT prefixes (`GR000000000`,
   `GB000000000`, `US000000000`).
-- Public IP examples use RFC 5737 (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`) and RFC 3849
-  (`2001:db8::1`) documentation addresses plus boundary addresses.
+- Public IP examples for HTTP/mock cases use RFC 5737 (`192.0.2.x`, `198.51.100.x`, `203.0.113.x`)
+  and RFC 3849 (`2001:db8::1`) documentation addresses; offline `validate_ip_address` range-filter
+  cases also include synthetic private/reserved/public boundary addresses (never contacted over the
+  network).
 - VIES responses are synthetic (`EXAMPLE SYNTHETIC TRADING BV`, `1 EXAMPLE STREET`). The generator
-  never contacts the live VIES service or live geolocation/rates endpoints.
+  never contacts the live VIES service or live geolocation/rates endpoints. Because PHP's
+  `Vies\Client::getInfo()` invokes a live `SoapClient` without an injectable transport, the
+  `vies-get-info-synthetic` fixture records the expected synthetic response shape rather than
+  executing a live SOAP call.
 
 ## Regenerating
 

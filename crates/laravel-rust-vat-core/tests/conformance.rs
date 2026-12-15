@@ -10,10 +10,11 @@ use std::time::Duration;
 use jiff::Timestamp;
 use jiff::civil::date;
 use laravel_rust_vat_core::{
-    ClientError, Countries, FileRatesStore, FixedClock, Geolocator, MockViesClient, MockViesReply,
-    NoopRatesStore, Period, RATE_STANDARD, Rates, RatesTable, StaticRatesClient, Validator, VatError,
-    ViesClient, ViesError, ViesResponse, date_to_utc_midnight, is_transient_fault, parse_rates_response,
-    validate_country_code, validate_ip_address, validate_vat_number_format,
+    ClientError, Countries, FileRatesStore, FixedClock, GeolocationService, Geolocator, MockViesClient,
+    MockViesReply, NoopRatesStore, Period, RATE_STANDARD, Rates, RatesTable, StaticRatesClient, Validator,
+    VatError, ViesClient, ViesError, ViesResponse, date_to_utc_midnight, is_transient_fault,
+    parse_rates_response, parse_vat_number, validate_country_code, validate_ip_address,
+    validate_vat_number_format,
 };
 use serde_json::Value;
 
@@ -202,9 +203,10 @@ async fn conformance_validator() {
             }
             "validator.vat_existence" => {
                 let vat = case["vat"].as_str().expect("vat");
+                let (cc, num) = parse_vat_number(vat).unwrap_or_default();
                 let reply = match case["vies_result"].as_str().expect("vies_result") {
-                    "valid" => MockViesReply::Response(ViesResponse::new("", "", true)),
-                    "invalid" => MockViesReply::Response(ViesResponse::new("", "", false)),
+                    "valid" => MockViesReply::Response(ViesResponse::new(cc, num, true)),
+                    "invalid" => MockViesReply::Response(ViesResponse::new(cc, num, false)),
                     "unavailable" => MockViesReply::Unavailable("MS_UNAVAILABLE".to_owned()),
                     "fault" => MockViesReply::Fault("INVALID_INPUT".to_owned()),
                     other => panic!("case {id}: unknown vies_result {other}"),
@@ -608,7 +610,37 @@ async fn conformance_rates() {
 
 #[tokio::test]
 async fn conformance_rates_for_country_today() {
-    let clock = FixedClock(date_to_utc_midnight(date(2025, 6, 15)).expect("ts"));
+    // Verify default 12-hour refresh interval (43,200 seconds) matches PHP upstream.
+    let default_rates = Rates::builder().build();
+    assert_eq!(default_rates.refresh_interval(), Duration::from_secs(12 * 3600));
+
+    // Verify exact UTC midnight selection (00:00:00Z, not +1h or -1h):
+    // period 1 is effective at 2025-06-15T00:00:00Z (21.0), period 2 at 2025-06-15T00:00:01Z (25.0).
+    let mut boundary_table = RatesTable::new();
+    let midnight = date_to_utc_midnight(date(2025, 6, 15)).expect("midnight");
+    let one_sec_after = Timestamp::from_second(midnight.as_second() + 1).expect("ts+1");
+    boundary_table.insert(
+        "NL".to_owned(),
+        vec![
+            Period::new(one_sec_after, BTreeMap::from([("standard".to_owned(), 25.0)])),
+            Period::new(midnight, BTreeMap::from([("standard".to_owned(), 21.0)])),
+        ],
+    );
+    // Clock at 14:30:00Z on 2025-06-15 must still look up 2025-06-15T00:00:00Z -> 21.0 (not 25.0).
+    let afternoon = Timestamp::from_second(midnight.as_second() + 14 * 3600 + 1800).expect("pm");
+    let boundary_rates = Rates::builder()
+        .client(StaticRatesClient::with_table(boundary_table))
+        .clock(FixedClock(afternoon))
+        .build();
+    assert_eq!(
+        boundary_rates
+            .get_standard_rate_for_country("NL")
+            .await
+            .expect("midnight exact"),
+        21.0
+    );
+
+    let clock = FixedClock(midnight);
     let rates = Rates::builder()
         .client(StaticRatesClient::with_table(sample_rates_table()))
         .clock(clock)
@@ -631,6 +663,54 @@ async fn conformance_rates_for_country_today() {
 }
 
 #[tokio::test]
+async fn conformance_rates_default_12h_refresh_boundary() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let path = dir.path().join("rates-12h.json");
+
+    let t0 = date_to_utc_midnight(date(2025, 6, 15)).expect("t0");
+    let c1 = StaticRatesClient::with_table(sample_rates_table());
+    let r1 = Rates::builder()
+        .client(c1.clone())
+        .file_cache(&path)
+        .clock(FixedClock(t0))
+        .build();
+    assert_eq!(r1.refresh_interval(), Duration::from_secs(43_200));
+    r1.get_standard_rate_for_country("NL").await.expect("seed");
+    assert_eq!(c1.call_count(), 1);
+
+    // At 11h59m59s after file mtime, default refresh interval must still be a cache hit.
+    let mtime_secs = fs::metadata(&path)
+        .expect("meta")
+        .modified()
+        .expect("mtime")
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("epoch")
+        .as_secs() as i64;
+    let c_hit = StaticRatesClient::with_table(sample_rates_table());
+    let r_hit = Rates::builder()
+        .client(c_hit.clone())
+        .file_cache(&path)
+        .clock(FixedClock(
+            Timestamp::from_second(mtime_secs + 43_199).expect("hit"),
+        ))
+        .build();
+    r_hit.get_standard_rate_for_country("NL").await.expect("hit");
+    assert_eq!(c_hit.call_count(), 0, "43199s must hit 12h file cache");
+
+    // At 12h00m01s after file mtime, default refresh interval must trigger a refresh.
+    let c_miss = StaticRatesClient::with_table(sample_rates_table());
+    let r_miss = Rates::builder()
+        .client(c_miss.clone())
+        .file_cache(&path)
+        .clock(FixedClock(
+            Timestamp::from_second(mtime_secs + 43_201).expect("miss"),
+        ))
+        .build();
+    r_miss.get_standard_rate_for_country("NL").await.expect("miss");
+    assert_eq!(c_miss.call_count(), 1, "43201s must refresh 12h file cache");
+}
+
+#[tokio::test]
 async fn conformance_geolocation() {
     let (cases, expected) = load_pair("geolocation");
 
@@ -640,7 +720,17 @@ async fn conformance_geolocation() {
         match case["fn"].as_str().expect("fn") {
             "geolocation.construct" => {
                 let res = match case["service"].as_str() {
-                    None => Geolocator::new(),
+                    None => {
+                        let g = Geolocator::new();
+                        if let Ok(ref geo) = g {
+                            assert_eq!(
+                                geo.service(),
+                                Some(GeolocationService::Ip2c),
+                                "case {id}: default geolocator must be ip2c.org"
+                            );
+                        }
+                        g
+                    }
                     Some(service) => Geolocator::from_service_name(service),
                 };
                 if exp["ok"].as_bool().expect("ok") {

@@ -302,3 +302,59 @@ fn vat_config_rejects_insecure_and_invalid_settings() {
     bad_ttl.rates_stale_ttl = Duration::from_secs(60).into();
     assert!(bad_ttl.validate().is_err());
 }
+
+#[tokio::test]
+async fn cache_rates_store_rejects_corrupt_out_of_range_and_oversized_entries() -> laravel::Result<()> {
+    let app = Application::configure()
+        .with_env("APP_ENV", "testing")
+        .with_providers(|providers| {
+            providers.add(VatServiceProvider::new());
+        })
+        .try_create()?;
+    app.boot().await?;
+
+    app.scope(|| async {
+        let key = "test:laravel_rust_vat:poisoned_rates";
+        let repo = laravel::cache::manager().default_store()?;
+
+        // 1. Corrupt negative rate in shared cache MUST be rejected as cache miss!
+        let negative_payload = r#"{"table":{"NL":[{"effective_from":"2019-01-01T00:00:00Z","rates":{"standard":-5.0}}]},"fetched_at":"2026-01-01T00:00:00Z"}"#;
+        repo.put(key, &negative_payload, jiff::SignedDuration::from_hours(1))
+            .await?;
+
+        let store = CacheRatesStore::named(None, key, Duration::from_secs(3600));
+        let client = StaticRatesClient::with_table(sample_table());
+        let rates = Rates::builder()
+            .client(client.clone())
+            .store(store.clone())
+            .refresh_interval(Duration::from_secs(3600))
+            .build();
+        let val = rates
+            .get_rate_for_country_on_date(
+                "NL",
+                date_to_utc_midnight(date(2025, 1, 1)).expect("d"),
+                RATE_STANDARD,
+            )
+            .await
+            .expect("refetched clean rate");
+        assert_eq!(val, 21.0);
+        assert_eq!(client.call_count(), 1);
+
+        // 2. Oversized entry in shared cache MUST be rejected as cache miss!
+        let oversized = "x".repeat(256);
+        repo.put(key, &oversized, jiff::SignedDuration::from_hours(1))
+            .await?;
+        let small_store = store.max_bytes(64);
+        assert!(
+            laravel_rust_vat::RatesStore::load(&small_store)
+                .await
+                .expect("load")
+                .is_none()
+        );
+
+        Ok::<(), laravel::Error>(())
+    })
+    .await?;
+
+    Ok(())
+}

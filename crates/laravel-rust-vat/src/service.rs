@@ -57,11 +57,13 @@ impl VatService {
             config.rates_cache_store.clone(),
             config.rates_cache_key.clone(),
             Duration::from(config.rates_stale_ttl),
-        );
+        )
+        .max_bytes(config.rates_max_bytes);
         let rates = Rates::builder()
             .client(rates_client)
             .store(store)
             .refresh_interval(Duration::from(config.rates_refresh_interval))
+            .stale_ttl(Duration::from(config.rates_stale_ttl))
             .build();
 
         let geolocator = match config.geolocation_service {
@@ -191,10 +193,13 @@ impl VatService {
         country_code: &str,
         vat_number: &str,
     ) -> Result<ViesResponse, ViesError> {
-        if let Some(outcome) = self.take_fake_vies(country_code, vat_number) {
-            return outcome;
-        }
-        self.inner.vies.get_info(country_code, vat_number).await
+        let info = if let Some(outcome) = self.take_fake_vies(country_code, vat_number) {
+            outcome?
+        } else {
+            self.inner.vies.get_info(country_code, vat_number).await?
+        };
+        laravel_rust_vat_core::verify_vies_response_identity(country_code, vat_number, &info)?;
+        Ok(info)
     }
 
     /// Returns today's standard VAT rate for `country_code` (backed by Laravel's cache).

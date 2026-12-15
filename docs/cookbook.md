@@ -10,7 +10,8 @@ Task-oriented recipes for EU B2B checkout, VIES outage handling, Laravel form va
 
 ```rust
 use laravel_rust_vat::{
-    Countries, RATE_STANDARD, Rates, Validator, ViesClient, ViesError, is_eu_reverse_charge,
+    Countries, RATE_STANDARD, Rates, Validator, ViesClient, is_eu_reverse_charge,
+    parse_vat_number, vat_prefix_to_country_code,
 };
 
 #[derive(Debug, PartialEq)]
@@ -33,7 +34,10 @@ async fn decide_tax<C: ViesClient + Sync>(
         return Ok(TaxDecision::OutsideEu);
     }
 
-    if let Some(vat) = buyer_vat {
+    if let Some(vat) = buyer_vat
+        && let Some((prefix, _)) = parse_vat_number(vat)
+        && vat_prefix_to_country_code(&prefix) == buyer_country
+    {
         match validator.validate_vat_number(vat).await {
             Ok(true) if is_eu_reverse_charge(seller_country, buyer_country, true) => {
                 return Ok(TaxDecision::ReverseCharge);
@@ -49,7 +53,7 @@ async fn decide_tax<C: ViesClient + Sync>(
 }
 ```
 
-**How it works and pitfalls:** If VIES returns a transient unavailability error (`err.is_unavailable()`), never silently treat the VAT number as valid. Either block checkout with a retry message or queue deferred verification and record the VIES consultation timestamp once confirmed.
+**How it works and pitfalls:** Checking `vat_prefix_to_country_code(&prefix) == buyer_country` prevents a buyer from claiming reverse charge with a VAT number issued by a different member state (handling `EL` -> `GR` for Greece). `is_eu_reverse_charge` is still only a preliminary check over the 27 EU VAT Directive member states: your checkout must also confirm the VAT number belongs to the buyer (for example, by storing the VIES consultation response and trader name/address), handle goods-only `XI` and special territories (`AX`, `GF`, `GP`, `MQ`, `RE`, `YT`) explicitly, and apply place-of-supply rules. If VIES returns a transient unavailability error (`err.is_unavailable()`), never silently treat the VAT number as valid. Either block checkout with a retry message or queue deferred verification and record the VIES consultation timestamp once confirmed.
 
 ## Recipe 2: Validate VAT numbers in Laravel request inputs
 

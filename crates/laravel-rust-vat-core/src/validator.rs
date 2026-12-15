@@ -5,7 +5,7 @@
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
-use crate::{Countries, HttpViesClient, ViesClient, ViesError, ViesResponse};
+use crate::{Countries, HttpViesClient, ViesClient, ViesError, ViesResponse, verify_vies_response_identity};
 
 /// Maximum accepted raw VAT number length in bytes before rejecting input.
 pub const MAX_VAT_INPUT_BYTES: usize = 64;
@@ -402,6 +402,7 @@ impl<C: ViesClient + Sync> Validator<C> {
             return Ok(None);
         };
         let info = self.client.get_info(&country, &number).await?;
+        verify_vies_response_identity(&country, &number, &info)?;
         Ok(Some(info))
     }
 }
