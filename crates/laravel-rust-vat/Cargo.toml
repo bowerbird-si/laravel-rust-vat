@@ -17,7 +17,7 @@ authors.workspace = true
 [dependencies]
 jiff.workspace = true
 laravel-rust.workspace = true
-laravel-rust-vat-core = { version = "0.1.1", path = "../laravel-rust-vat-core" }
+laravel-rust-vat-core = { version = "0.2.0", path = "../laravel-rust-vat-core" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

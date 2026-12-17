@@ -2,7 +2,7 @@
 
 Rust port of [`ibericode/vat`](https://github.com/ibericode/vat) for EU VAT number validation, VIES verification, cached EU VAT rates, country helpers, and IP geolocation.
 
-Use `laravel-rust-vat` with Laravel for Rust 0.3, or depend directly on `laravel-rust-vat-core` for framework-free Rust services, CLI tools, and queue workers.
+Use `laravel-rust-vat` with Laravel for Rust 0.4, or depend directly on `laravel-rust-vat-core` for framework-free Rust services, CLI tools, and queue workers.
 
 | If you want to... | Read |
 | --- | --- |
