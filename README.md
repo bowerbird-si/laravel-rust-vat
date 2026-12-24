@@ -1,7 +1,7 @@
 # laravel-rust-vat
 
 <!-- kit:badges -->
-[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-vat/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-vat/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-vat?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-vat) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-vat?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-vat) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20234%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT AND Unicode-3.0](https://img.shields.io/badge/licence-MIT%20AND%20Unicode--3.0-blue?style=flat)](#status-and-licence)
+[![CI](https://img.shields.io/github/actions/workflow/status/bowerbird-si/laravel-rust-vat/ci.yml?branch=main&style=flat&logo=githubactions&logoColor=white&label=CI)](https://github.com/bowerbird-si/laravel-rust-vat/actions/workflows/ci.yml) [![status: alpha](https://img.shields.io/badge/status-alpha-orange?style=flat)](#status-and-licence) [![crates.io](https://img.shields.io/crates/v/laravel-rust-vat?style=flat&logo=rust&label=crates.io)](https://crates.io/crates/laravel-rust-vat) [![docs.rs](https://img.shields.io/docsrs/laravel-rust-vat?style=flat&logo=docsdotrs&label=docs.rs)](https://docs.rs/laravel-rust-vat) [![PHP parity: full](https://img.shields.io/badge/parity-full%20%C2%B7%20234%20fixtures-brightgreen?style=flat&logo=php)](#php-parity) [![MSRV 1.99](https://img.shields.io/badge/MSRV-1.99-blue?style=flat&logo=rust)](#compatibility) [![Licence: MIT AND Unicode-3.0](https://img.shields.io/badge/licence-MIT%20AND%20Unicode--3.0-blue?style=flat)](#status-and-licence) [![Discord](https://img.shields.io/badge/community-Discord-5865F2?style=flat&logo=discord)](https://bowerbird.si/community)
 <!-- /kit:badges -->
 
 Rust port of [`ibericode/vat`](https://github.com/ibericode/vat): EU VAT number validation, VIES verification, EU VAT rates, country helpers, and IP geolocation.
@@ -15,7 +15,7 @@ that PHP itself generates.
 
 ```toml
 [dependencies]
-laravel-rust-vat = "0.2"
+laravel-rust-vat = "0.3"
 ```
 
 ```rust
@@ -86,7 +86,7 @@ See the [guide](https://github.com/bowerbird-si/laravel-rust-vat/blob/main/docs/
 <!-- kit:compatibility -->
 | Crate | Framework | Lowest supported | Latest tested | MSRV |
 | --- | --- | --- | --- | --- |
-| `laravel-rust-vat` | `laravel-rust` 0.4 | 0.4.0 | 0.4.0 | 1.99 |
+| `laravel-rust-vat` | `laravel-rust` 0.5 | 0.5.0 | 0.5.0 | 1.99 |
 | `laravel-rust-vat-core` | none | — | — | 1.99 |
 <!-- /kit:compatibility -->
 

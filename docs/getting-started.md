@@ -5,7 +5,7 @@ Install `laravel-rust-vat` in a Laravel for Rust application or use `laravel-rus
 ## Prerequisites
 
 - Rust 1.99 or newer (edition 2024)
-- Laravel for Rust 0.4 (when using `laravel-rust-vat`; not needed for `laravel-rust-vat-core`)
+- Laravel for Rust 0.5 (when using `laravel-rust-vat`; not needed for `laravel-rust-vat-core`)
 
 ## Install
 
@@ -53,7 +53,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Register the service provider
 
-In a Laravel for Rust 0.4 application, register `VatServiceProvider` once when configuring your `Application`:
+In a Laravel for Rust 0.5 application, register `VatServiceProvider` once when configuring your `Application`:
 
 ```rust
 use laravel::Application;
